@@ -14,9 +14,15 @@ export default {
   },
   plugins: [
     {
-      name: 'podforme-editorial-module',
+      name: 'podforme-source-modules',
+      configureServer(server) {
+        server.watcher.add(resolve(projectRoot, 'src'));
+        server.watcher.add(publicRoot);
+      },
       resolveId(id) {
-        if (id === '/editorial.mjs') return resolve(projectRoot, 'src/editorial.mjs');
+        const path = id.split('?')[0];
+        if (path === '/editorial.mjs') return resolve(projectRoot, 'src/editorial.mjs');
+        if (path.startsWith('/src/')) return resolve(projectRoot, path.slice(1));
       },
     },
     {

@@ -6,7 +6,7 @@ The canonical development directory on this Mac is `~/Projects/portals/podforme`
 
 Use Node.js 24, FFmpeg with the MP3 encoder, and FFprobe. Run `npm ci`, `npm run check`, `npm test` and `npm start`. The app reads process environment variables and an optional private `.env.local`. Use a persistent, private `DATA_DIR` and one server process.
 
-For local development, run `npm run dev`. It starts the Node server with Vite middleware on the same port, serving the client with hot module replacement alongside `/api/*`. `npm run build` creates the Vite client build in `dist/`.
+For local development, run `npm run dev`. It starts the Node server with Vite middleware on the same port, serving `public/` and shared `src/` modules with hot module replacement alongside `/api/*`; changes to other `src/` files restart the Node process. `npm run build` creates the Vite client build in `dist/`.
 
 ## Deployment and daily delivery
 
