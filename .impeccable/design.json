@@ -1,0 +1,277 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-27T00:49:44.537Z",
+  "title": "Design System: PodForMe",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "primary",
+        "canonical": "oklch(69.33% 0.1611 260.7)",
+        "tonalRamp": [
+          "oklch(15% 0.1611 260.7)",
+          "oklch(25% 0.1611 260.7)",
+          "oklch(35% 0.1611 260.7)",
+          "oklch(45% 0.1611 260.7)",
+          "oklch(55% 0.1611 260.7)",
+          "oklch(65% 0.1611 260.7)",
+          "oklch(80% 0.1611 260.7)",
+          "oklch(95% 0.1611 260.7)"
+        ]
+      },
+      "primary-ink": {
+        "role": "neutral",
+        "displayName": "primary ink",
+        "canonical": "oklch(17.84% 0.0385 259.9)",
+        "tonalRamp": [
+          "oklch(15% 0.0385 259.9)",
+          "oklch(25% 0.0385 259.9)",
+          "oklch(35% 0.0385 259.9)",
+          "oklch(45% 0.0385 259.9)",
+          "oklch(55% 0.0385 259.9)",
+          "oklch(65% 0.0385 259.9)",
+          "oklch(80% 0.0385 259.9)",
+          "oklch(95% 0.0385 259.9)"
+        ]
+      },
+      "canvas": {
+        "role": "neutral",
+        "displayName": "canvas",
+        "canonical": "oklch(14.45% 0.0047 263.8)",
+        "tonalRamp": [
+          "oklch(15% 0.0047 263.8)",
+          "oklch(25% 0.0047 263.8)",
+          "oklch(35% 0.0047 263.8)",
+          "oklch(45% 0.0047 263.8)",
+          "oklch(55% 0.0047 263.8)",
+          "oklch(65% 0.0047 263.8)",
+          "oklch(80% 0.0047 263.8)",
+          "oklch(95% 0.0047 263.8)"
+        ]
+      },
+      "card": {
+        "role": "neutral",
+        "displayName": "card",
+        "canonical": "oklch(21.83% 0.0362 262.5)",
+        "tonalRamp": [
+          "oklch(15% 0.0362 262.5)",
+          "oklch(25% 0.0362 262.5)",
+          "oklch(35% 0.0362 262.5)",
+          "oklch(45% 0.0362 262.5)",
+          "oklch(55% 0.0362 262.5)",
+          "oklch(65% 0.0362 262.5)",
+          "oklch(80% 0.0362 262.5)",
+          "oklch(95% 0.0362 262.5)"
+        ]
+      },
+      "control": {
+        "role": "neutral",
+        "displayName": "control",
+        "canonical": "oklch(21.35% 0.0103 268.2)",
+        "tonalRamp": [
+          "oklch(15% 0.0103 268.2)",
+          "oklch(25% 0.0103 268.2)",
+          "oklch(35% 0.0103 268.2)",
+          "oklch(45% 0.0103 268.2)",
+          "oklch(55% 0.0103 268.2)",
+          "oklch(65% 0.0103 268.2)",
+          "oklch(80% 0.0103 268.2)",
+          "oklch(95% 0.0103 268.2)"
+        ]
+      },
+      "hover": {
+        "role": "neutral",
+        "displayName": "hover",
+        "canonical": "oklch(27.31% 0.0195 268.0)",
+        "tonalRamp": [
+          "oklch(15% 0.0195 268.0)",
+          "oklch(25% 0.0195 268.0)",
+          "oklch(35% 0.0195 268.0)",
+          "oklch(45% 0.0195 268.0)",
+          "oklch(55% 0.0195 268.0)",
+          "oklch(65% 0.0195 268.0)",
+          "oklch(80% 0.0195 268.0)",
+          "oklch(95% 0.0195 268.0)"
+        ]
+      },
+      "selected": {
+        "role": "neutral",
+        "displayName": "selected",
+        "canonical": "oklch(27.75% 0.0526 260.8)",
+        "tonalRamp": [
+          "oklch(15% 0.0526 260.8)",
+          "oklch(25% 0.0526 260.8)",
+          "oklch(35% 0.0526 260.8)",
+          "oklch(45% 0.0526 260.8)",
+          "oklch(55% 0.0526 260.8)",
+          "oklch(65% 0.0526 260.8)",
+          "oklch(80% 0.0526 260.8)",
+          "oklch(95% 0.0526 260.8)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "line",
+        "canonical": "oklch(35.09% 0.0305 261.8)",
+        "tonalRamp": [
+          "oklch(15% 0.0305 261.8)",
+          "oklch(25% 0.0305 261.8)",
+          "oklch(35% 0.0305 261.8)",
+          "oklch(45% 0.0305 261.8)",
+          "oklch(55% 0.0305 261.8)",
+          "oklch(65% 0.0305 261.8)",
+          "oklch(80% 0.0305 261.8)",
+          "oklch(95% 0.0305 261.8)"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "text",
+        "canonical": "oklch(97.60% 0.0070 268.5)",
+        "tonalRamp": [
+          "oklch(15% 0.0070 268.5)",
+          "oklch(25% 0.0070 268.5)",
+          "oklch(35% 0.0070 268.5)",
+          "oklch(45% 0.0070 268.5)",
+          "oklch(55% 0.0070 268.5)",
+          "oklch(65% 0.0070 268.5)",
+          "oklch(80% 0.0070 268.5)",
+          "oklch(95% 0.0070 268.5)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "muted",
+        "canonical": "oklch(79.80% 0.0257 257.7)",
+        "tonalRamp": [
+          "oklch(15% 0.0257 257.7)",
+          "oklch(25% 0.0257 257.7)",
+          "oklch(35% 0.0257 257.7)",
+          "oklch(45% 0.0257 257.7)",
+          "oklch(55% 0.0257 257.7)",
+          "oklch(65% 0.0257 257.7)",
+          "oklch(80% 0.0257 257.7)",
+          "oklch(95% 0.0257 257.7)"
+        ]
+      },
+      "error": {
+        "role": "semantic",
+        "displayName": "error",
+        "canonical": "oklch(84.06% 0.0892 12.2)",
+        "tonalRamp": [
+          "oklch(15% 0.0892 12.2)",
+          "oklch(25% 0.0892 12.2)",
+          "oklch(35% 0.0892 12.2)",
+          "oklch(45% 0.0892 12.2)",
+          "oklch(55% 0.0892 12.2)",
+          "oklch(65% 0.0892 12.2)",
+          "oklch(80% 0.0892 12.2)",
+          "oklch(95% 0.0892 12.2)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "heading": {
+        "displayName": "Heading",
+        "purpose": "Questions, titles and answer names."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Supporting copy, input labels and actions."
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "ease-standard",
+        "value": "cubic-bezier(.22, 1, .36, 1)",
+        "purpose": "180ms controls, 240ms screen entry, 420ms progress. Instant with reduced motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "phone",
+        "value": "390px"
+      },
+      {
+        "name": "tablet",
+        "value": "620px"
+      },
+      {
+        "name": "desktop",
+        "value": "850px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Advance the funnel.",
+      "html": "<button class=\"ds-primary\">Continue</button>",
+      "css": ".ds-primary{font:500 14px/1.5 Inter,system-ui,sans-serif;box-sizing:border-box;border:0;cursor:pointer;padding:12px 16px;border-radius:10px;background:#609aff;color:#071122;transition:background .18s,transform .18s}.ds-primary:hover{background:color-mix(in srgb,#609aff,white 15%)}.ds-primary:active{transform:scale(.985)}.ds-primary:focus-visible{outline:3px solid #609aff;outline-offset:3px}"
+    },
+    {
+      "name": "Secondary button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Open a sample show.",
+      "html": "<button class=\"ds-secondary\">See a sample</button>",
+      "css": ".ds-secondary{font:500 14px/1.5 Inter,system-ui,sans-serif;box-sizing:border-box;border:0;cursor:pointer;padding:12px 16px;border-radius:10px;background:#17191e;color:#f5f7fc;transition:background .18s,transform .18s}.ds-secondary:hover{background:#232731}.ds-secondary:active{transform:scale(.985)}.ds-secondary:focus-visible{outline:3px solid #609aff;outline-offset:3px}"
+    },
+    {
+      "name": "Topic search",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Filter the visible topics.",
+      "html": "<input class=\"ds-input\" type=\"search\" aria-label=\"Search topics\" placeholder=\"Search topics\">",
+      "css": ".ds-input{font:500 14px/1.5 Inter,system-ui,sans-serif;box-sizing:border-box;background:#17191e;color:#f5f7fc;border:1px solid #323b4b;border-radius:10px;padding:8px 12px;height:44px;width:100%}.ds-input::placeholder{color:#b3bece}.ds-input:focus-visible{outline:3px solid #609aff;outline-offset:3px}"
+    },
+    {
+      "name": "Selected answer",
+      "kind": "button",
+      "refersTo": "answer-selected",
+      "description": "The whole row is a selectable control.",
+      "html": "<button class=\"ds-answer\" aria-pressed=\"true\">Stay informed<span aria-hidden=\"true\">✓</span></button>",
+      "css": ".ds-answer{font:500 14px/1.5 Inter,system-ui,sans-serif;box-sizing:border-box;position:relative;width:100%;height:56px;padding:12px 52px 12px 12px;border:0;border-radius:10px;color:#f5f7fc;background:#192842;text-align:left;cursor:pointer}.ds-answer:hover{background:#333748}.ds-answer span{position:absolute;inset:12px 12px 12px auto;max-width:28px;max-height:28px;margin:auto 0;aspect-ratio:1;display:grid;place-items:center;border-radius:inherit;background:#609aff;color:#071122;font-size:22px}.ds-answer:focus-visible{outline:3px solid #609aff;outline-offset:3px}"
+    },
+    {
+      "name": "Show identity",
+      "kind": "card",
+      "refersTo": "show-card",
+      "description": "Introduce the personalized show.",
+      "html": "<div class=\"ds-show\">The Mastery Brief<p>Practice a skill a little each day.</p></div>",
+      "css": ".ds-show{font:500 14px/1.5 Inter,system-ui,sans-serif;box-sizing:border-box;font-size:26px;line-height:1.3;background:#111a2b;padding:12px;border-radius:14px;color:#f5f7fc}.ds-show p{font-size:16px;line-height:1.5;color:#b3bece;margin:10px 0 0}"
+    },
+    {
+      "name": "Progress",
+      "kind": "nav",
+      "refersTo": "progress",
+      "description": "Show the current step and its share of the total.",
+      "html": "<div class=\"ds-progress\"><div>Step 3 of 11<span>27% complete</span></div><div class=\"ds-track\" role=\"progressbar\" aria-label=\"Show setup\" aria-valuemin=\"0\" aria-valuemax=\"11\" aria-valuenow=\"3\"><span></span></div></div>",
+      "css": ".ds-progress{font:500 14px/1.5 Inter,system-ui,sans-serif;box-sizing:border-box;font-size:14px;color:#b3bece}.ds-progress>div{display:flex;justify-content:space-between}.ds-track{height:4px;border-radius:5px;overflow:hidden;background:#232731;margin-top:7px}.ds-track span{background:#609aff;width:100%;transform-origin:left;transform:scaleX(.272727);transition:transform .42s cubic-bezier(.22,1,.36,1)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "A daily show built around what you want to learn.",
+    "overview": "Start with the listener’s ambition. Let them hear an example, choose topics and describe the obstacles they face. Show the result of those decisions through a named show, its cover, a playable preview and five episode ideas.\n\nUse editorial photography on the campaign page and square artwork for the show. Keep the questionnaire quiet and focused so the listener can move through it with one hand.",
+    "keyCharacteristics": [
+      "Near-black pages with dark navy reserved for primary cards.",
+      "Medium-weight Inter with two text roles.",
+      "Persistent progress and immediate feedback on each choice."
+    ],
+    "rules": [],
+    "dos": [
+      "Do lead with the question or outcome the listener needs.",
+      "Do preserve focus, cursor position and scroll position when updating a choice.",
+      "Do keep the saved preview available on return in the same browser."
+    ],
+    "donts": [
+      "Don't add eyebrows, promotional badges, decorative numbering or emoji artwork.",
+      "Don't use borders, shadows or movement for topic hover.",
+      "Don't replace the page on a keystroke or a generation status check.",
+      "Don't offer a second show or editable answers after generation starts."
+    ]
+  }
+}

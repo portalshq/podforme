@@ -1,0 +1,16 @@
+.env*
+.git
+.agents
+.impeccable
+.credentials
+.gcloud
+data
+deploy
+docs
+node_modules
+test
+vendor
+*.pem
+*.key
+*.sqlite*
+application_default_credentials.json

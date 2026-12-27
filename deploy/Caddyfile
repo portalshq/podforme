@@ -1,0 +1,9 @@
+podforme.com {
+	reverse_proxy 127.0.0.1:5173 {
+		header_up X-Real-IP {remote_host}
+	}
+}
+
+www.podforme.com {
+	redir https://podforme.com{uri} permanent
+}

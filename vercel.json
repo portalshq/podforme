@@ -1,0 +1,12 @@
+{
+  "framework": null,
+  "outputDirectory": "public",
+  "buildCommand": "cp src/editorial.mjs public/editorial.mjs",
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "/api/index?podformeRoute=:path*" },
+    { "source": "/(start|privacy|sample|login|today|preview|offer|checkout/return|results|activation|checkout|thanks)", "destination": "/index.html" }
+  ],
+  "headers": [
+    { "source": "/(.*)", "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow" }] }
+  ]
+}

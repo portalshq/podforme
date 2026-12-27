@@ -1,0 +1,24 @@
+[Unit]
+Description=PodForMe web server and episode scheduler
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=podforme
+WorkingDirectory=/opt/podforme
+StateDirectory=podforme
+StateDirectoryMode=0700
+Environment=APP_ORIGIN=https://podforme.com
+Environment=DATA_DIR=/var/lib/podforme
+Environment=TRUST_LOOPBACK_PROXY=1
+EnvironmentFile=/etc/podforme.env
+ExecStart=/usr/bin/node src/server.mjs
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,52 @@
+import { DeleteObjectCommand, GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { S3AudioStorage } from '@portalshq/capability-audio';
+import { db, hash } from './store.mjs';
+
+const bucket = process.env.AUDIO_S3_BUCKET;
+const endpoint = process.env.AUDIO_S3_ENDPOINT;
+const region = process.env.AUDIO_S3_REGION || process.env.AWS_REGION || (endpoint ? 'auto' : undefined);
+export const s3Enabled = !!bucket;
+if (s3Enabled && !region) throw Error('Set AUDIO_S3_REGION for the audio bucket.');
+
+const client = s3Enabled ? new S3Client({ region, endpoint, forcePathStyle: !!endpoint }) : null;
+const storage = client ? new S3AudioStorage({ bucket, region, client }) : null;
+const lookup = db.prepare('SELECT * FROM audio_renditions WHERE id=? AND owner=?');
+
+export function recording(id, owner) {
+  const item = lookup.get(id, owner);
+  if (item && (!client || item.bucket !== bucket))
+    throw Object.assign(Error('Audio storage is unavailable.'), { status: 503 });
+  return item;
+}
+
+export async function saveRecording(job, audio) {
+  const key = 'podforme/private/' + hash(job.session_id).slice(0, 32) + '/' + job.id + '/audio.mp3';
+  await storage.put({ key, audio });
+  try {
+    db.prepare('INSERT INTO audio_renditions VALUES(?,?,?,?,?,?)')
+      .run(job.id, job.session_id, key, bucket, audio.byteLength, audio.sha256);
+  } catch (error) {
+    await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
+    throw error;
+  }
+}
+
+export async function openRecording(item, start, end) {
+  const result = await client.send(new GetObjectCommand({
+    Bucket: bucket,
+    Key: item.object_key,
+    Range: 'bytes=' + start + '-' + end,
+  }));
+  if (result.Metadata?.sha256 !== item.sha256 || result.ContentLength !== end - start + 1) {
+    result.Body?.destroy();
+    throw Error('Invalid recording.');
+  }
+  return result.Body;
+}
+
+export async function removeRecording(id, owner) {
+  const item = recording(id, owner);
+  if (!item) return;
+  await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: item.object_key }));
+  db.prepare('DELETE FROM audio_renditions WHERE id=? AND owner=?').run(id, owner);
+}

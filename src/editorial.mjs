@@ -1,0 +1,193 @@
+export const FUNNEL_STEPS = [
+  'motivation',
+  'topics',
+  'outcome',
+  'frustrations',
+  'solution',
+  'taste',
+  'schedule',
+  'test',
+  'generate',
+  'results',
+  'checkout',
+  'activation',
+];
+
+const topic = (id, label, category, description, angle, followUp) => ({
+  id, label, category, description, angle, followUp,
+});
+
+export const TOPICS = [
+  topic('artificial-intelligence', 'Artificial intelligence', 'Technology', 'Models, agents and the systems changing work', 'What makes an AI capability genuinely useful?', 'Why a confident AI answer can still be wrong'),
+  topic('machine-learning', 'Machine learning', 'Technology', 'How machines learn from data and feedback', 'What actually improves a model?', 'How a model can pass the test and fail in the real world'),
+  topic('robotics', 'Robotics', 'Technology', 'Machines that perceive, move and act', 'Why physical intelligence is a different challenge', 'Why picking up a towel is so hard for a robot'),
+  topic('future-of-work', 'Future of work', 'Technology', 'Skills, organizations and new ways to work', 'Which skills compound as tools change?', 'What the four-day week changes about a meeting'),
+  topic('software-engineering', 'Software engineering', 'Technology', 'Architecture, systems and the craft of building', 'How to build systems that survive success', 'How a tiny change can take a whole service offline'),
+  topic('cybersecurity', 'Cybersecurity', 'Technology', 'Security, privacy and resilient systems', 'Security as a design constraint', 'Why a familiar sender can fool a busy team'),
+  topic('data-science', 'Data science', 'Technology', 'Evidence, analysis and better questions', 'The question behind the dashboard', 'How an average can hide two opposite trends'),
+  topic('product-design', 'Product design', 'Business', 'Interfaces, systems and customer behavior', 'Why useful products feel obvious', 'What a door handle can teach us about an app'),
+  topic('entrepreneurship', 'Entrepreneurship', 'Business', 'Ideas, customers and building under uncertainty', 'What turns an idea into a business?', 'What your first paying customer can tell you'),
+  topic('startups', 'Startups', 'Business', 'Finding a wedge and building distribution', 'The discipline of choosing a wedge', 'How a founder finds the first ten customers'),
+  topic('venture-capital', 'Venture capital', 'Business', 'Capital, markets and company formation', 'What investors are actually underwriting', 'Why two investors can value the same startup differently'),
+  topic('marketing', 'Marketing', 'Business', 'Positioning, creative and demand', 'The shortest path to a clear offer', 'What makes an ad memorable after the brand name fades'),
+  topic('sales', 'Sales', 'Business', 'Conversations, offers and commercial execution', 'How to find the real buying constraint', 'The question that uncovers who can say yes'),
+  topic('leadership', 'Leadership', 'Business', 'Teams, decisions and responsibility', 'How leaders create clarity', 'Why the last person to speak can change a meeting'),
+  topic('management', 'Management', 'Business', 'Operating systems for teams', 'The operating rhythm behind progress', 'When a weekly update becomes a bottleneck'),
+  topic('negotiation', 'Negotiation', 'Business', 'Trade-offs, incentives and agreements', 'A better way to prepare for a negotiation', 'What happens when both sides want different things'),
+  topic('personal-finance', 'Personal finance', 'Finance', 'Money decisions and long-term options', 'The financial habit that creates options', 'Why an irregular paycheck changes a household budget'),
+  topic('investing', 'Investing', 'Finance', 'Markets, risk and compounding', 'The difference between a thesis and a bet', 'What a falling share price can hide about a business'),
+  topic('economics', 'Economics', 'Finance', 'Incentives, institutions and growth', 'An indicator is not an explanation', 'Why a busy restaurant might leave tables empty'),
+  topic('markets', 'Markets', 'Finance', 'Prices, competition and industry structure', 'How markets reveal what people value', 'How an auction reveals what buyers are willing to pay'),
+  topic('real-estate', 'Real estate', 'Finance', 'Cities, housing and property markets', 'The system behind a property decision', 'What a new train station can change about a neighborhood'),
+  topic('science', 'Science', 'Science', 'Evidence and the frontier of knowledge', 'How to think like a scientist', 'What a failed experiment can reveal'),
+  topic('physics', 'Physics', 'Science', 'Matter, energy and the structure of reality', 'The surprising usefulness of abstraction', 'Why a spinning skater speeds up by pulling in her arms'),
+  topic('biology', 'Biology', 'Science', 'Life, evolution and living systems', 'Why living systems are hard to reduce', 'How an octopus changes color in a fraction of a second'),
+  topic('medicine', 'Medicine', 'Science', 'Health science and clinical discovery', 'Evidence before certainty', 'Why two trials can reach different conclusions'),
+  topic('space', 'Space exploration', 'Science', 'The universe and our next horizons', 'What space exploration teaches about systems', 'How a spacecraft borrows speed from a planet'),
+  topic('climate', 'Climate and environment', 'Science', 'Earth systems and the future we are shaping', 'See an environment as a system', 'Why two blocks in the same city can feel worlds apart'),
+  topic('psychology', 'Psychology', 'Science', 'Mind, behavior and decision-making', 'Why knowing is not the same as doing', 'How the order of two questions changes an answer'),
+  topic('history', 'History', 'Humanities', 'The past behind today’s big questions', 'Read the past without assuming the ending', 'What a grocery receipt can tell us about a hundred years ago'),
+  topic('philosophy', 'Philosophy', 'Humanities', 'Questions about meaning, truth and action', 'The question underneath the question', 'Can a promise bind you to an impossible task?'),
+  topic('politics', 'Politics and institutions', 'Society', 'Power, policy and public choices', 'How institutions shape outcomes', 'How a single committee can change a bill'),
+  topic('geopolitics', 'Geopolitics', 'Society', 'Power and relationships among states', 'Look beyond the headline', 'Why a narrow strait can shape a global trade route'),
+  topic('sociology', 'Sociology', 'Society', 'Groups, institutions and social change', 'The patterns inside individual stories', 'How an unwritten rule spreads through a group'),
+  topic('education', 'Education', 'Learning', 'Learning science and better teaching', 'Design a learning loop you can repeat', 'What a wrong answer can teach a teacher'),
+  topic('language', 'Languages', 'Learning', 'Communication across languages and cultures', 'Why a language becomes usable', 'Why some languages give you several ways to say you'),
+  topic('writing', 'Writing', 'Learning', 'Clarity, argument and expression', 'Writing is thinking made inspectable', 'How changing the first sentence changes the whole story'),
+  topic('public-speaking', 'Public speaking', 'Learning', 'Presenting ideas with confidence', 'The goal is not performance; it is connection', 'What a pause can do for an argument'),
+  topic('design', 'Design and aesthetics', 'Culture', 'Visual thinking and the built world', 'How taste becomes a design decision', 'Why a font can make a street sign easier to read'),
+  topic('art', 'Art and art thinking', 'Culture', 'Works, movements and ways of seeing', 'Look before you interpret', 'What a painting reveals when you look at its edges'),
+  topic('film', 'Film and filmmaking', 'Culture', 'Story, image and moving worlds', 'Why a scene stays with you', 'How an editor changes a scene without changing the dialogue'),
+  topic('music', 'Music and sound', 'Culture', 'Listening, composition and performance', 'Listen for structure, not only mood', 'Why a rest can change the rhythm of a whole phrase'),
+  topic('books', 'Books and literature', 'Culture', 'Stories, language and the human record', 'What a book lets you notice', 'What a narrator leaves out of a story'),
+  topic('interactive-entertainment', 'Games and interactive entertainment', 'Culture', 'Play, systems and participatory stories', 'Why interactive worlds hold attention', 'How a game teaches you its rules without a tutorial'),
+  topic('media', 'Media and storytelling', 'Culture', 'How attention and narrative shape belief', 'The format is part of the message', 'How two headlines can tell different stories about the same event'),
+  topic('photography', 'Photography', 'Culture', 'Seeing, framing and documenting reality', 'The decision inside a frame', 'What changes when the photographer takes one step back'),
+  topic('architecture', 'Architecture and cities', 'Culture', 'Buildings, places and urban systems', 'A city teaches through its layout', 'Why some town squares invite people to stay'),
+  topic('travel', 'Travel and place', 'Lifestyle', 'Curiosity about places and people', 'Travel as a way of paying attention', 'What a train station reveals about a city'),
+  topic('health', 'Health and wellbeing', 'Lifestyle', 'Habits, energy and a sustainable life', 'Make a healthy habit easier to repeat', 'How daily routines change when the clocks move forward'),
+  topic('fitness', 'Fitness and movement', 'Lifestyle', 'Strength, mobility and physical practice', 'Progress is a feedback system', 'How a swimmer learns to move with less effort'),
+  topic('food', 'Food and cooking', 'Lifestyle', 'Flavor, culture and practical craft', 'Cooking is a system of transformations', 'Why bread develops a crust while the middle stays soft'),
+  topic('nature', 'Nature and ecology', 'Lifestyle', 'Living systems and the outdoors', 'Notice the relationships around you', 'How a beaver dam changes a stream'),
+  topic('sports', 'Sports and performance', 'Lifestyle', 'Competition, strategy and practice', 'What elite performance makes visible', 'Why the best move can be a pass instead of a shot'),
+  topic('relationships', 'Relationships and communication', 'Lifestyle', 'Trust, conflict and connection', 'The skill underneath better conversations', 'How one question can turn an argument into a conversation'),
+  topic('creativity', 'Creativity', 'Learning', 'Ideas, constraints and making', 'Creativity needs a practice, not a mood', 'Why a blank page can be harder than a tight brief'),
+  topic('career', 'Career growth', 'Business', 'Skills, leverage and professional direction', 'Build a year that compounds', 'How a side project can reveal a new direction'),
+  topic('learning-how-to-learn', 'Learning how to learn', 'Learning', 'Memory, practice and mastery', 'Mastery is a feedback loop', 'Why recalling an idea feels harder than rereading it'),
+  topic('critical-thinking', 'Critical thinking', 'Learning', 'Reasoning, evidence and judgment', 'The habit that protects good decisions', 'How to spot a missing comparison in a headline'),
+  topic('energy', 'Energy and infrastructure', 'World', 'The systems powering modern life', 'Follow the system behind the headline', 'Why the electricity grid needs supply and demand to match'),
+  topic('manufacturing', 'Manufacturing and industry', 'World', 'How physical things get made', 'The intelligence inside a factory', 'How one slow machine can set the pace of an entire factory'),
+  topic('law', 'Law and public policy', 'Society', 'Rules, rights and institutions', 'How rules become real-world outcomes', 'Why a single word can change how a court reads a rule'),
+  topic('religion', 'Religion and belief', 'Humanities', 'Meaning, tradition and institutions', 'How belief shapes a world', 'How different traditions mark the beginning of a new year'),
+  topic('future-of-civilization', 'The future of civilization', 'World', 'Institutions, technology and long horizons', 'What kind of future are we building?', 'What ancient cities can teach us about planning for centuries'),
+];
+
+export const GOALS = [
+  {id:'ahead', label:'Stay informed', desc:'Follow the news that matters to you'},
+  {id:'career', label:'Advance professionally', desc:'Build skills for work'},
+  {id:'learn', label:'Learn and master a skill', desc:'Practice a skill daily'},
+  {id:'explore', label:'Explore new interests', desc:'Explore a subject you’ve put off'},
+  {id:'decide', label:'Make better decisions', desc:'Find clarity in difficult choices'},
+  {id:'inspire', label:'Be entertained and inspired', desc:'Find surprising stories'}
+];
+
+export const FRUSTRATIONS = [
+  {id:'too-much', label:'Too much information', desc:'I’m unsure what matters'},
+  {id:'not-enough-time', label:'I’m short on time', desc:'I spend hours searching'},
+  {id:'repetitive', label:'Content feels repetitive', desc:'I hear the same ideas'},
+  {id:'discovery', label:'Good material is hard to find', desc:'I look in too many places'},
+  {id:'shallow', label:'Explanations are too shallow', desc:'I want more context'},
+  {id:'inconsistent', label:'I lose momentum', desc:'I lose track of my progress'},
+  {id:'prioritize', label:'Where do I start?', desc:'I need a clear learning plan'},
+  {id:'application', label:'Applying ideas is hard', desc:'I need practical examples'},
+  {id:'unwind', label:'I want to unwind', desc:'I’d like to learn as I relax'}
+];
+
+export const DEPTHS = [
+  {id:'brief', label:'Focused briefing', desc:'The important point, quickly'},
+  {id:'balanced', label:'Balanced explanation', desc:'The idea, context and implications'},
+  {id:'deep', label:'Deep exploration', desc:'Connections, nuance and the bigger picture'}
+];
+
+export const STYLES = [
+  {id:'clear', label:'Clear and concise', desc:'Get to the point without filler'},
+  {id:'story', label:'Story-driven', desc:'Make the idea memorable through narrative'},
+  {id:'analytical', label:'Analytical', desc:'Compare evidence, trade-offs and competing explanations'},
+  {id:'conversational', label:'Conversational', desc:'A smart guide who makes difficult ideas feel approachable'}
+];
+
+export const PRACTICALITY = [
+  {id:'ideas', label:'Ideas first', desc:'I mainly want perspective and understanding'},
+  {id:'balanced', label:'A balanced mix', desc:'Give me insight, then show me what it could change'},
+  {id:'action', label:'Practical application', desc:'End with decisions, exercises or next steps I can use'}
+];
+
+export const ROUTINES = [
+  {id:'morning', label:'Morning', desc:'Start my day informed', time:'07:00'},
+  {id:'commute', label:'On the go', desc:'Make a walk or commute worthwhile', time:'08:00'},
+  {id:'break', label:'Midday', desc:'Take a worthwhile break', time:'12:00'},
+  {id:'evening', label:'Evening', desc:'Wind down with something interesting', time:'18:00'}
+];
+
+export const DURATIONS = [5, 10, 15, 20];
+
+export const CONCEPTS = [
+  {id:'lesson', label:'A useful lesson', title:'The skill you should practice before the year gets busy', desc:'A skill to practice daily.'},
+  {id:'briefing', label:'A sharp briefing', title:'What changed this week — and what it means for you', desc:'How news affects your choices.'},
+  {id:'story', label:'A surprising story', title:'The overlooked idea that changed how people work', desc:'A story with a lesson for today.'},
+  {id:'deep-dive', label:'A deeper exploration', title:'Inside the system behind the headline', desc:'What the evidence reveals.'},
+  {id:'perspective', label:'A different perspective', title:'The question most people are asking the wrong way', desc:'A fresh take on a familiar idea.'}
+];
+
+export const DEFAULT_PROFILE = {
+  goal:'', topics:[], frustrations:[], depth:'balanced', style:'clear', practical:'balanced',
+  duration:10, routine:'', time:'07:00', timezone:'UTC', concepts:[]
+};
+
+const topicIds = new Set(TOPICS.map(t => t.id));
+export const INITIAL_TOPIC_LIMIT = 3;
+export const LIBRARY_TOPIC_LIMIT = 8;
+
+export function normalizeTimeZone(zone, fallback = 'UTC') {
+  if (typeof zone !== 'string' || !zone || zone.length > 60) return fallback;
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: zone });
+    return zone;
+  } catch {
+    return fallback;
+  }
+}
+
+export function deviceTimeZone(saved) {
+  const fallback = normalizeTimeZone(saved);
+  try {
+    return normalizeTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone, fallback);
+  } catch {
+    return fallback;
+  }
+}
+
+const listValid = (value, max, valid, message) => {
+  if (!Array.isArray(value) || value.length > max || new Set(value).size !== value.length || value.some(x => !valid.has(x))) throw Error(message);
+};
+
+export function validateTopics(topics, limit = INITIAL_TOPIC_LIMIT) {
+  listValid(topics, limit, topicIds, `Choose up to ${limit} topics.`);
+  if (!topics.length) throw Error('Choose at least one topic.');
+  return topics;
+}
+
+export function validateProfile(p, complete = false, limit = INITIAL_TOPIC_LIMIT) {
+  if (!p || typeof p !== 'object') throw Error('Choose your preferences.');
+  if (!new Set(GOALS.map(x => x.id)).has(p.goal) && p.goal !== '') throw Error('Choose a valid ambition.');
+  if (complete || !Array.isArray(p.topics) || p.topics.length) validateTopics(p.topics, limit);
+  if (p.custom) throw Error('Choose topics from the list.');
+  listValid(p.frustrations, 4, new Set(FRUSTRATIONS.map(x => x.id)), 'Choose up to four frustrations.');
+  listValid(p.concepts, 3, new Set(CONCEPTS.map(x => x.id)), 'Choose up to three episode concepts.');
+  for (const [key, options] of [['depth', DEPTHS], ['style', STYLES], ['practical', PRACTICALITY], ['routine', ROUTINES]]) {
+    if (!options.some(x => x.id === p[key]) && !(key==='routine' && p[key]==='')) throw Error('Invalid ' + key + '.');
+  }
+  if (!DURATIONS.includes(p.duration) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(p.time)) throw Error('Invalid listening preferences.');
+  if (complete && (!p.goal || !p.topics.length || !p.frustrations.length || !p.depth || !p.style || !p.practical || !p.routine || !p.concepts.length)) throw Error('Finish your preferences first.');
+  return {goal:p.goal, topics:p.topics, frustrations:p.frustrations, depth:p.depth, style:p.style, practical:p.practical, duration:p.duration, routine:p.routine, time:p.time, timezone:normalizeTimeZone(p.timezone), concepts:p.concepts};
+}
