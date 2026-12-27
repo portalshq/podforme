@@ -10,5 +10,6 @@ application_default_credentials.json
 *.sqlite*
 *.log
 node_modules/
+dist/
 data/
 .DS_Store

@@ -1,9 +1,14 @@
 {
   "framework": null,
-  "outputDirectory": "public",
-  "buildCommand": "cp src/editorial.mjs public/editorial.mjs",
+  "outputDirectory": "dist",
+  "buildCommand": "vite build",
+  "functions": {
+    "api/index.mjs": {
+      "excludeFiles": "{data/**,data/.*,node_modules/vite/**,node_modules/rolldown/**,node_modules/@rolldown/**,node_modules/lightningcss/**,node_modules/lightningcss-*/**,node_modules/postcss/**,node_modules/picomatch/**,node_modules/tinyglobby/**,node_modules/fdir/**}"
+    }
+  },
   "rewrites": [
-    { "source": "/api/:path*", "destination": "/api/index?podformeRoute=:path*" },
+    { "source": "/api/(.*)", "destination": "/api/index?podformeRoute=$1" },
     { "source": "/(start|privacy|sample|login|today|preview|offer|checkout/return|results|activation|checkout|thanks)", "destination": "/index.html" }
   ],
   "headers": [

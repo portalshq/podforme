@@ -257,14 +257,19 @@ function allowRequest(req, kind, limit) {
     for (const [k, v] of recentRequests) if (v.at(-1) < at - 60000) recentRequests.delete(k);
   return true;
 }
-export async function handleRequest(req, res) {
+function securityHeaders(res, { viteDev = false } = {}) {
+  const styleSrc = viteDev ? "style-src 'self' 'unsafe-inline'" : "style-src 'self'";
+  const connectSrc = viteDev ? "connect-src 'self' ws: wss:" : "connect-src 'self'";
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+    `default-src 'self'; img-src 'self' data:; ${styleSrc}; script-src 'self'; media-src 'self'; ${connectSrc}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`,
   );
+}
+export async function handleRequest(req, res) {
+  securityHeaders(res);
   const url = new URL(req.url, 'http://localhost');
   const path = url.pathname;
   try {
@@ -567,11 +572,34 @@ export async function handleRequest(req, res) {
   }
 }
 
-if (!process.env.VERCEL) {
+if (!process.env.VERCEL || process.argv.includes('--dev')) {
   const host = process.env.HOST || '127.0.0.1';
   const port = Number(process.env.PORT || 5173);
-  http.createServer(handleRequest).listen(port, host, () =>
-    console.log('PodForMe available at http://' + host + ':' + port),
+  const viteDev = process.argv.includes('--dev');
+  let vite = null;
+  const server = http.createServer((req, res) => {
+    const path = (req.url || '').split('?')[0];
+    const apiRequest = path === '/api' || path.startsWith('/api/');
+    if (vite && !apiRequest && path !== '/sample') {
+      securityHeaders(res, { viteDev: true });
+      vite.middlewares(req, res, () => void handleRequest(req, res));
+    } else {
+      void handleRequest(req, res);
+    }
+  });
+  if (viteDev) {
+    const { createServer: createViteServer } = await import('vite');
+    vite = await createViteServer({
+      configFile: join(root, 'vite.config.js'),
+      configLoader: 'native',
+      server: { middlewareMode: true, ws: { server } },
+      appType: 'spa',
+    });
+  }
+  server.listen(port, host, () =>
+    console.log(
+      'PodForMe available at http://' + host + ':' + port + (vite ? ' with Vite middleware' : ''),
+    ),
   );
   schedule();
   if (offer.available && !mobileTest) setInterval(() => void refreshSubscriptions(), 300000).unref();

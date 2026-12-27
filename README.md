@@ -6,11 +6,13 @@ The canonical development directory on this Mac is `~/Projects/portals/podforme`
 
 Use Node.js 24, FFmpeg with the MP3 encoder, and FFprobe. Run `npm ci`, `npm run check`, `npm test` and `npm start`. The app reads process environment variables and an optional private `.env.local`. Use a persistent, private `DATA_DIR` and one server process.
 
+For local development, run `npm run dev`. It starts the Node server with Vite middleware on the same port, serving the client with hot module replacement alongside `/api/*`. `npm run build` creates the Vite client build in `dist/`.
+
 ## Deployment and daily delivery
 
 The [Vercel review build](https://podforme.vercel.app) serves a static questionnaire and sample. The Node server handles `/api/*`, including checkout, sign-in, Stripe webhooks and private playback. SQLite stores accounts, orders, preferences, jobs, listening progress and delivery times. S3 can store the MP3s.
 
-The Vercel preview uses `vercel.json` to serve the actual client and route API requests through `api/index.mjs` to the same Node handler. Its temporary SQLite data can disappear on a cold start or when another instance handles a request. The preview disables billing and the in-process scheduler. A signed webhook can pass signature verification there, but fulfillment requires durable storage. Use a separate test signing secret for preview verification.
+The Vercel build runs `vite build` to bundle the client into `dist/` and uses `vercel.json` to serve it and route API requests through `api/index.mjs` to the same Node handler. `vercel.json` excludes the local `data/` directory and dev-only Vite packages from the serverless function. The preview's temporary SQLite data can disappear on a cold start or when another instance handles a request. The preview disables billing and the in-process scheduler. A signed webhook can pass signature verification there, but fulfillment requires durable storage. Use a separate test signing secret for preview verification.
 
 The first episode starts after verified payment. The server keeps one timer for the earliest due delivery. At that time it queues only due shows, checks paid access, and records the next local delivery time. A restart recovers missed work. The unique session and day constraint prevents duplicate episodes. Stripe events update subscriptions immediately, with periodic reconciliation for pending payments and upcoming expirations.
 

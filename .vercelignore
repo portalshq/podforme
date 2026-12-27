@@ -6,6 +6,7 @@
 .gcloud
 data
 deploy
+dist
 docs
 node_modules
 test
