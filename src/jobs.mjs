@@ -201,7 +201,7 @@ async function runJob(table, job) {
       if (!session(s.id) || (!preview && !activeOrder(s.id))) throw Error('The job is no longer active.');
       db.prepare(`UPDATE ${table} SET status='ready',duration=?,error=NULL WHERE id=?`).run(duration, job.id);
       if (preview)
-        db.prepare("UPDATE sessions SET step='results',updated=? WHERE id=? AND step='generate'").run(
+        db.prepare("UPDATE sessions SET step='checkout',updated=? WHERE id=? AND step='generate'").run(
           now(),
           s.id,
         );

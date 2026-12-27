@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateProfile, DEFAULT_PROFILE, TOPICS, deviceTimeZone } from '../src/editorial.mjs';
+import {
+  validateProfile,
+  DEFAULT_PROFILE,
+  TOPICS,
+  PROGRESS_STEPS,
+  PROMPT_MIN_LENGTH,
+  deviceTimeZone,
+  resolveGoalParam,
+  isValidEmail,
+} from '../src/editorial.mjs';
 const p = {
   ...DEFAULT_PROFILE,
   topics: ['artificial-intelligence', 'entrepreneurship'],
@@ -11,10 +20,15 @@ const p = {
   practical: 'action',
   routine: 'morning',
   duration: 10,
-  concepts: ['lesson', 'deep-dive'],
+  listenerName: 'Bryant’s Briefing',
+  focusPrompt: 'Deciding whether to hire a sales lead or keep doing founder-led sales in Q2.',
+  email: 'listener@example.org',
+  alertPhone: '+1 555 234 5678',
+  alertChannel: 'whatsapp',
 };
-test('profile validation rejects invalid choices, custom subjects and missing listening preferences', () => {
+test('profile validation rejects invalid choices, custom subjects, short prompts and missing listening preferences', () => {
   assert.ok(TOPICS.length >= 45);
+  assert.equal(PROGRESS_STEPS.length, 8);
   assert.deepEqual(validateProfile(p, true), p);
   assert.throws(() => validateProfile({ ...p, topics: '' }));
   for (const changes of [
@@ -24,11 +38,26 @@ test('profile validation rejects invalid choices, custom subjects and missing li
     { topics: [], custom: 'Astronomy' },
     { time: '24:00' },
     { frustrations: [] },
-    { concepts: [] },
+    { focusPrompt: 'Too short' },
+    { focusPrompt: 'x'.repeat(401) },
+    { email: 'not-an-email' },
+    { alertPhone: '123' },
     { routine: '' },
     { depth: '' },
   ])
     assert.throws(() => validateProfile({ ...p, ...changes }, true));
+});
+
+test('goal alias resolution maps paid ad query params cleanly', () => {
+  assert.equal(resolveGoalParam('skill'), 'learn');
+  assert.equal(resolveGoalParam('decisions'), 'decide');
+  assert.equal(resolveGoalParam('informed'), 'ahead');
+  assert.equal(resolveGoalParam('entertain'), 'inspire');
+  assert.equal(resolveGoalParam('career'), 'career');
+  assert.equal(resolveGoalParam('unknown'), '');
+  assert.equal(isValidEmail('maya@example.com'), true);
+  assert.equal(isValidEmail('bad@'), false);
+  assert.equal(PROMPT_MIN_LENGTH, 25);
 });
 
 test('a new show accepts one to three topics', () => {

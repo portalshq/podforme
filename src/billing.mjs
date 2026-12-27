@@ -35,6 +35,13 @@ export const offer = {
   id: 'ny2027-monthly',
   plan_key: 'personal_monthly',
   price_cents: price,
+  annual_cents: 12000,
+  annual_compare_cents: 18000,
+  monthly_cents: 1500,
+  addons: {
+    transcripts: { annual_cents: 3600, annual_compare_cents: 4800, monthly_cents: 400 },
+    weekend: { annual_cents: 4800, annual_compare_cents: 6000, monthly_cents: 500 },
+  },
   currency: 'USD',
   cadence: 'month',
   available: configured,
@@ -84,11 +91,13 @@ async function checkout(s) {
     ).run(id, s.id, STRIPE_PRICE_ID, price, Date.now());
     return orderFor(s.id);
   });
+  const savedProfile = JSON.parse(s.profile || '{}');
   const metadata = { product: 'podforme', attempt: attempt.id, account: STRIPE_ACCOUNT_ID };
   const created = await stripe.checkout.sessions.create(
     {
       mode: 'subscription',
       client_reference_id: attempt.id,
+      ...(savedProfile.email ? { customer_email: savedProfile.email } : {}),
       line_items: [{ price: attempt.price_id, quantity: 1 }],
       metadata,
       subscription_data: { metadata, billing_mode: { type: 'flexible' } },

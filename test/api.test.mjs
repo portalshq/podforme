@@ -93,7 +93,11 @@ test(
         routine: 'morning',
         duration: 5,
         timezone: 'America/New_York',
-        concepts: ['lesson', 'deep-dive'],
+        listenerName: 'Bryant’s Briefing',
+        focusPrompt: 'Deciding whether to hire a sales lead or keep doing founder-led sales in Q2.',
+        email: 'listener@example.org',
+        alertPhone: '',
+        alertChannel: 'sms',
       };
       s = await j('/api/profile', { profile: p, step: 'schedule', revision: s.revision });
       let resumed = await j('/api/session');
@@ -111,7 +115,7 @@ test(
       const tooMany = { ...p, topics: [...p.topics, 'history', 'robotics'] };
       await j('/api/profile', { profile: tooMany, step: 'topics', revision: s.revision }, 400);
       await j('/api/preview', { profile: tooMany, revision: s.revision }, 400);
-      await j('/api/preview', { profile: { ...p, concepts: [] }, revision: s.revision }, 400);
+      await j('/api/preview', { profile: { ...p, focusPrompt: 'too short' }, revision: s.revision }, 400);
       assert.equal((await j('/api/session')).locked, false);
       await j('/api/offer', {}, 400);
       s = await j('/api/preview', { profile: p, revision: s.revision }, 202);
@@ -138,9 +142,9 @@ test(
         await sleep(250);
       }
       assert.equal(s.preview.status, 'ready', JSON.stringify(s.preview));
-      assert.equal(s.step, 'results');
-      assert.equal((await j('/api/start', {})).step, 'results');
-      await j('/api/profile', { profile: p, step: 'test', revision: s.revision }, 409);
+      assert.equal(s.step, 'checkout');
+      assert.equal((await j('/api/start', {})).step, 'checkout');
+      await j('/api/profile', { profile: p, step: 'email', revision: s.revision }, 409);
       assert.ok(s.preview.duration > 30);
       assert.equal(s.preview.content.episodes.length, 5);
       assert.equal(s.preview.content.script, undefined);

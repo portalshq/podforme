@@ -2,16 +2,54 @@ export const FUNNEL_STEPS = [
   'motivation',
   'topics',
   'outcome',
-  'frustrations',
-  'solution',
   'taste',
   'schedule',
-  'test',
+  'frustrations',
+  'email',
   'generate',
-  'results',
   'checkout',
   'activation',
 ];
+
+export const PROGRESS_STEPS = [
+  'motivation',
+  'topics',
+  'outcome',
+  'taste',
+  'schedule',
+  'frustrations',
+  'email',
+  'checkout',
+];
+
+export const PROMPT_MIN_LENGTH = 25;
+export const PROMPT_MAX_LENGTH = 400;
+
+export const GOAL_ALIASES = {
+  ahead: 'ahead',
+  informed: 'ahead',
+  news: 'ahead',
+  career: 'career',
+  work: 'career',
+  professional: 'career',
+  learn: 'learn',
+  skill: 'learn',
+  skills: 'learn',
+  master: 'learn',
+  explore: 'explore',
+  curious: 'explore',
+  decide: 'decide',
+  decision: 'decide',
+  decisions: 'decide',
+  inspire: 'inspire',
+  entertain: 'inspire',
+  stories: 'inspire',
+};
+
+export function resolveGoalParam(value) {
+  if (typeof value !== 'string') return '';
+  return GOAL_ALIASES[value.trim().toLowerCase()] || '';
+}
 
 const topic = (id, label, category, description, angle, followUp) => ({
   id, label, category, description, angle, followUp,
@@ -141,12 +179,20 @@ export const CONCEPTS = [
 
 export const DEFAULT_PROFILE = {
   goal:'', topics:[], frustrations:[], depth:'balanced', style:'clear', practical:'balanced',
-  duration:10, routine:'', time:'07:00', timezone:'UTC', concepts:[]
+  duration:10, routine:'', time:'07:00', timezone:'UTC', concepts:[],
+  listenerName:'', focusPrompt:'', email:'', alertPhone:'', alertChannel:'sms'
 };
 
 const topicIds = new Set(TOPICS.map(t => t.id));
 export const INITIAL_TOPIC_LIMIT = 3;
 export const LIBRARY_TOPIC_LIMIT = 8;
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const PHONE_PATTERN = /^[+\d][\d\s().-]{6,24}$/;
+
+export function isValidEmail(value) {
+  return typeof value === 'string' && value.trim().length <= 254 && EMAIL_PATTERN.test(value.trim());
+}
 
 export function normalizeTimeZone(zone, fallback = 'UTC') {
   if (typeof zone !== 'string' || !zone || zone.length > 60) return fallback;
@@ -182,12 +228,41 @@ export function validateProfile(p, complete = false, limit = INITIAL_TOPIC_LIMIT
   if (!new Set(GOALS.map(x => x.id)).has(p.goal) && p.goal !== '') throw Error('Choose a valid ambition.');
   if (complete || !Array.isArray(p.topics) || p.topics.length) validateTopics(p.topics, limit);
   if (p.custom) throw Error('Choose topics from the list.');
-  listValid(p.frustrations, 4, new Set(FRUSTRATIONS.map(x => x.id)), 'Choose up to four frustrations.');
-  listValid(p.concepts, 3, new Set(CONCEPTS.map(x => x.id)), 'Choose up to three episode concepts.');
+  listValid(p.frustrations ?? [], 4, new Set(FRUSTRATIONS.map(x => x.id)), 'Choose up to four frustrations.');
+  const concepts = p.concepts ?? [];
+  listValid(concepts, 3, new Set(CONCEPTS.map(x => x.id)), 'Choose up to three episode concepts.');
   for (const [key, options] of [['depth', DEPTHS], ['style', STYLES], ['practical', PRACTICALITY], ['routine', ROUTINES]]) {
     if (!options.some(x => x.id === p[key]) && !(key==='routine' && p[key]==='')) throw Error('Invalid ' + key + '.');
   }
   if (!DURATIONS.includes(p.duration) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(p.time)) throw Error('Invalid listening preferences.');
-  if (complete && (!p.goal || !p.topics.length || !p.frustrations.length || !p.depth || !p.style || !p.practical || !p.routine || !p.concepts.length)) throw Error('Finish your preferences first.');
-  return {goal:p.goal, topics:p.topics, frustrations:p.frustrations, depth:p.depth, style:p.style, practical:p.practical, duration:p.duration, routine:p.routine, time:p.time, timezone:normalizeTimeZone(p.timezone), concepts:p.concepts};
+  const listenerName = typeof p.listenerName === 'string' ? p.listenerName.trim() : '';
+  if (listenerName.length > 60) throw Error('Keep your name or show title under 60 characters.');
+  const focusPrompt = typeof p.focusPrompt === 'string' ? p.focusPrompt.trim() : '';
+  if (focusPrompt.length > PROMPT_MAX_LENGTH) throw Error(`Keep your prompt under ${PROMPT_MAX_LENGTH} characters.`);
+  const email = typeof p.email === 'string' ? p.email.trim().toLowerCase() : '';
+  if (email && !isValidEmail(email)) throw Error('Enter a valid email address.');
+  const alertPhone = typeof p.alertPhone === 'string' ? p.alertPhone.trim() : '';
+  if (alertPhone && !PHONE_PATTERN.test(alertPhone)) throw Error('Enter a valid phone number for text or WhatsApp alerts.');
+  const alertChannel = p.alertChannel === 'whatsapp' ? 'whatsapp' : 'sms';
+  if (complete && (!p.goal || !p.topics.length || !p.frustrations?.length || !p.depth || !p.style || !p.practical || !p.routine || focusPrompt.length < PROMPT_MIN_LENGTH)) {
+    throw Error('Finish your preferences first.');
+  }
+  return {
+    goal: p.goal,
+    topics: p.topics,
+    frustrations: p.frustrations ?? [],
+    depth: p.depth,
+    style: p.style,
+    practical: p.practical,
+    duration: p.duration,
+    routine: p.routine,
+    time: p.time,
+    timezone: normalizeTimeZone(p.timezone),
+    concepts,
+    listenerName,
+    focusPrompt,
+    email,
+    alertPhone,
+    alertChannel,
+  };
 }

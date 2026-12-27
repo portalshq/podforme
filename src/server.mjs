@@ -107,7 +107,7 @@ const browserEventNames = new Set([
 function sessionView(s, account) {
   const pv = currentPreview(s);
   const order = orderFor(s.id);
-  const profile = JSON.parse(s.profile);
+  const profile = { ...DEFAULT_PROFILE, ...JSON.parse(s.profile) };
   profile.timezone = normalizeTimeZone(profile.timezone);
   let step = s.step;
   let preview = null;
@@ -147,8 +147,8 @@ function sessionView(s, account) {
       step = 'activation';
       library = libraryFor(s, order);
     } else if (order?.subscription) step = 'login';
-    else if (step !== 'checkout') step = 'results';
-  } else if (!editableSteps.includes(step)) step = 'test';
+    else step = 'checkout';
+  } else if (!editableSteps.includes(step)) step = 'email';
   return {
     profile,
     started: !!s.started,
@@ -403,7 +403,7 @@ export async function handleRequest(req, res) {
             db.prepare("UPDATE sessions SET step='generate' WHERE id=?").run(current.id);
           }
           const profile = existing ? JSON.parse(current.profile) : (b.profile ?? JSON.parse(current.profile));
-          if (!generationAvailable && !existing) return setState(current, profile, 'test');
+          if (!generationAvailable && !existing) return setState(current, profile, 'email');
           generatePreview(current, profile);
           return session(current.id);
         });

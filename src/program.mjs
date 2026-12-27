@@ -59,7 +59,9 @@ function describe(profile) {
     depth: byId(DEPTHS, profile.depth).label,
     style: byId(STYLES, profile.style).label,
     practical: byId(PRACTICALITY, profile.practical).label,
-    examplesTheyChose: profile.concepts.map((id) => byId(CONCEPTS, id).title),
+    examplesTheyChose: (profile.concepts || []).map((id) => byId(CONCEPTS, id)?.title).filter(Boolean),
+    focusPrompt: profile.focusPrompt || undefined,
+    listenerName: profile.listenerName || undefined,
     routine: byId(ROUTINES, profile.routine).label,
     minutes: profile.duration,
   };
