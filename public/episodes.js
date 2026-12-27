@@ -370,7 +370,7 @@ export const LISTENER_CLIPS = [
   },
 ];
 
-export function sampleSwitcher(goalId, styleId) {
+export function resolveSwitcher(goalId, styleId) {
   const goal = SAMPLE_MATRIX[goalId] ? goalId : 'decide';
   const style = SAMPLE_MATRIX[goal][styleId] ? styleId : 'clear';
   const item = SAMPLE_MATRIX[goal][style];
@@ -381,6 +381,27 @@ export function sampleSwitcher(goalId, styleId) {
     audio: item.audio,
     preview: true,
   };
+  return { goal, style, item, episode };
+}
+
+export function switcherPreview(goalId, styleId) {
+  const { item, episode } = resolveSwitcher(goalId, styleId);
+  return `<div class="show-identity">
+      ${artwork(item.cover)}
+      <div>
+        <p class="body meta">${esc(item.showName)} · ${item.duration} min</p>
+        <h3 class="heading">${esc(item.title)}</h3>
+        <div class="tag-row">
+          ${item.topics.map((tag) => `<span class="body tag-chip">${esc(tag)}</span>`).join('')}
+        </div>
+        <p class="body why-fits"><strong>Why this fits:</strong> ${esc(item.whyItFits)}</p>
+      </div>
+    </div>
+    ${offerPreview(item.cover, episode)}`;
+}
+
+export function sampleSwitcher(goalId, styleId) {
+  const { goal, style } = resolveSwitcher(goalId, styleId);
   return `<section id="sample" class="sample-switcher" aria-label="Interactive sample show switcher">
     <div class="switcher-head">
       <h2 class="heading">Hear how your goal and style change the show</h2>
@@ -392,18 +413,9 @@ export function sampleSwitcher(goalId, styleId) {
       ).join('')}
     </div>
     <div class="primary-card switcher-card">
-      <div class="show-identity">
-        ${artwork(item.cover)}
-        <div>
-          <p class="body meta">${esc(item.showName)} · ${item.duration} min</p>
-          <h3 class="heading">${esc(item.title)}</h3>
-          <div class="tag-row">
-            ${item.topics.map((tag) => `<span class="body tag-chip">${esc(tag)}</span>`).join('')}
-          </div>
-          <p class="body why-fits"><strong>Why this fits:</strong> ${esc(item.whyItFits)}</p>
-        </div>
+      <div class="switcher-preview" data-switcher-preview>
+        ${switcherPreview(goal, style)}
       </div>
-      ${offerPreview(item.cover, episode)}
       <div class="switcher-footer">
         <div class="style-pills" role="tablist" aria-label="Presentation style">
           ${SWITCHER_STYLES.map(

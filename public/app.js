@@ -6,9 +6,11 @@ import {
   GOAL_REVIEWS,
   listenerClipsSection,
   offerPreview,
+  resolveSwitcher,
   SAMPLE_MATRIX,
   sampleSwitcher,
   showCard,
+  switcherPreview,
 } from './episodes.js';
 import { listener, topicLabels } from './listener.js';
 import { icons } from './icons.js';
@@ -201,21 +203,21 @@ function landing() {
   app.innerHTML = `${header()}
     <main class="container">
       <section class="hero">
+      <div class="hero-image">
+        <img src="/media/listener.webp" width="900" height="1125" fetchpriority="high" alt="A listener wearing headphones on a sunlit city street">
+      </div>
         <div class="hero-copy">
           <h1 class="heading">Start 2027 with something better to listen to.</h1>
           <p class="body">A <em>personal audio podcast</em> made for the way you think. Discover useful ideas, master skills and enjoy stories chosen for you.</p>
           <div class="hero-actions">
             ${button(cta, 'start')}
             ${button('Hear a sample', 'sample', 'button secondary')}
+            <p class="body note">Free personalized preview · Flat transparent pricing · No card required</p>
           </div>
-          <p class="body note">Free personalized preview · Flat transparent pricing · No card required</p>
-        </div>
-        <div class="hero-image">
-          <img src="/media/listener.webp" width="900" height="1125" fetchpriority="high" alt="A listener wearing headphones on a sunlit city street">
         </div>
       </section>
-      ${motivation()}
       ${sampleSwitcher(switcherGoal, switcherStyle)}
+      ${motivation()}
       <section class="proof-grid" aria-label="PodForMe benefits">
         <div><h2 class="heading">${icon('learn')}Learn what matters</h2><p class="body">Choose the subjects and skills you want to focus on this year.</p></div>
         <div><h2 class="heading">${icon('fit')}Fit it to your day</h2><p class="body">Pick a length that fits your commute, walk or lunch break.</p></div>
@@ -236,13 +238,16 @@ function stepProgress() {
   </div>`;
 }
 
-function frame(content, bottom = '') {
+function frame(content, bottom = '', intro = '') {
   if (!app.querySelector('.funnel-shell')) {
     app.innerHTML = `<div class="funnel-shell">
       <header class="funnel-head">
-        ${button('Back', 'back', 'back')}
-        ${stepProgress()}
-        ${logo()}
+        <div class="funnel-bar">
+          ${button('Back', 'back', 'back')}
+          ${stepProgress()}
+          ${logo()}
+        </div>
+        <div class="funnel-intro"></div>
       </header>
       <main class="funnel-main"></main>
       <div class="funnel-bottom">
@@ -251,6 +256,7 @@ function frame(content, bottom = '') {
     </div>`;
   }
   app.querySelector('.back').hidden = state.locked || (adMode && screen === 'topics');
+  app.querySelector('.funnel-intro').innerHTML = intro;
   app.querySelector('main').innerHTML = `<div class="screen-enter">${content}</div>`;
   app.querySelector('.actions').innerHTML = bottom;
   showError('');
@@ -331,7 +337,7 @@ function motivation() {
   return `<section id="motivation" aria-labelledby="motivation-heading">
     ${stepProgress()}
     <h2 id="motivation-heading" class="heading" tabindex="-1">What would you like to accomplish in 2027?</h2>
-    <p class="body">Tap a goal to start building your daily show — it advances automatically.</p>
+    <p class="body">Tap a goal to start building your daily show.</p>
     ${choices(GOALS, 'goal', 'goal-grid')}
     <div class="body live-error" role="alert"></div>
   </section>`;
@@ -442,10 +448,7 @@ function topicPicker(showInlineCta = false) {
 function topics() {
   const goal = GOALS.find((item) => item.id === profile.goal);
   frame(
-    `<h1 class="heading">What gets you curious?</h1>
-    <p class="body">Choose up to three topics to help you ${esc((goal?.label || 'learn').toLowerCase())}.
-      <span class="topic-count" role="status">${profile.topics.length} of ${limits.topics} selected</span>
-    </p>
+    `
     <section class="sample-covers" aria-label="Sample covers">
       ${sampleCovers.map(([cover, title, description]) => `
         <div>
@@ -453,8 +456,14 @@ function topics() {
           <p class="body">${esc(description)}</p>
         </div>`).join('')}
     </section>
-    ${topicPicker(true)}`,
-    nextButton('Preview my show'),
+    ${topicPicker()}`,
+    `${nextButton('Preview my show')}`,
+    `
+      <h1 class="heading">${goal?.label || 'What gets you curious?'}</h1>
+      <p class="body">Choose up to three topics you’d like to hear about.
+        <span class="topic-count" role="status">${profile.topics.length} of ${limits.topics} selected</span>
+      </p>
+    `
   );
   if (profile.topics.length > INITIAL_TOPIC_LIMIT) showError('Keep up to three topics to continue.');
   filterTopics();
@@ -1227,7 +1236,26 @@ function rerenderSwitcher() {
   const existing = app.querySelector('#sample');
   if (!existing) return;
   existing.querySelectorAll('audio').forEach((a) => a.pause());
-  existing.outerHTML = sampleSwitcher(switcherGoal, switcherStyle);
+  const preview = existing.querySelector('[data-switcher-preview]');
+  if (!preview) {
+    existing.outerHTML = sampleSwitcher(switcherGoal, switcherStyle);
+    wireMedia();
+    return;
+  }
+  const { goal, style } = resolveSwitcher(switcherGoal, switcherStyle);
+  existing.querySelectorAll('[data-act="switch-goal"]').forEach((btn) => {
+    btn.setAttribute('aria-selected', String(btn.dataset.value === goal));
+  });
+  existing.querySelectorAll('[data-act="switch-style"]').forEach((btn) => {
+    btn.setAttribute('aria-selected', String(btn.dataset.value === style));
+  });
+  const buildButton = existing.querySelector('[data-act="build-like-this"]');
+  if (buildButton) {
+    buildButton.dataset.goal = goal;
+    buildButton.dataset.style = style;
+  }
+  preview.outerHTML = `<div class="switcher-preview switcher-enter" data-switcher-preview>${switcherPreview(goal, style)}</div>`;
+  showError('', existing);
   wireMedia();
 }
 

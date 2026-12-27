@@ -114,7 +114,7 @@ Use flat surfaces, tonal contrast and spacing to establish hierarchy. Show keybo
 
 **Topics.** Place the goal question directly below the landing page hero. Show four sample covers above the topic search on step 2. Let the covers scroll horizontally on phones. Use two columns for topic cards on smaller screens and three from 850px. Keep search and selections mounted during filtering.
 
-**Progress.** Keep the bar mounted across all twelve screens. The fill uses the current step divided by twelve. Round the displayed percentage only. Animate the fill over 420ms, screen entry over 240ms and selection feedback over 180ms. Honor reduced motion with instant state changes.
+**Progress.** Keep the bar mounted across all twelve screens. The fill uses the current step divided by twelve. Round the displayed percentage only. Animate the fill over 420ms, screen entry over 240ms and selection feedback over 180ms. Swap the sample switcher preview with the same 180ms fade-and-rise. Smooth-scroll same-page CTA anchors while keeping step navigation instant. Honor reduced motion with instant state changes and scrolls.
 
 **Episode list.** Use 40px photographic thumbnails, a title above the topic line and a right-aligned duration or playback status. Reuse the list for the sample, daily program, results, checkout and library. Pair the preview with an audio player and an AI narration disclosure.
 

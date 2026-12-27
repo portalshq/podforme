@@ -50,6 +50,7 @@
 html {
   background: var(--bg);
   scroll-padding-block: var(--s4);
+  scroll-behavior: smooth;
 }
 
 html:has(.funnel-shell) {
@@ -319,7 +320,7 @@ nav,
   display: grid;
   gap: var(--s6);
   align-items: center;
-  padding-block: var(--s6) var(--s8);
+  padding-block: var(--s2) var(--s8);
 }
 
 .hero h1 {
@@ -341,22 +342,22 @@ nav,
 
 .hero-actions {
   display: flex;
+  flex-direction: column;
   gap: var(--s3);
   align-items: center;
+  justify-self: center;
   margin-top: var(--s6);
+  width: 100%;
+  max-width: 300px;
 }
 
 .hero-actions .button {
-  min-width: 0;
   flex: 1;
-}
-
-.note.body {
-  margin-top: var(--s3);
+  width: 100%;
 }
 
 .hero-image {
-  aspect-ratio: 1.14;
+  aspect-ratio: 2;
   border-radius: var(--card-radius);
   overflow: hidden;
 }
@@ -415,6 +416,11 @@ nav,
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
+  position: relative;
+}
+
+.funnel-intro:empty {
+  display: none;
 }
 
 .funnel-head {
@@ -422,11 +428,18 @@ nav,
   top: 0;
   z-index: 2;
   width: min(100% - 2 * var(--gutter), var(--wide));
+  margin-inline: auto;
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: var(--s3);
   padding-block: var(--s4);
   background: var(--bg);
+}
+
+.funnel-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
 }
 
 .funnel-head .logo {
@@ -1234,14 +1247,6 @@ button.episode-row:hover {
     --price-size: 2rem;
   }
 
-  .hero-actions {
-    flex-direction: column;
-  }
-
-  .hero-actions .button {
-    width: 100%;
-  }
-
   .option-grid .choice {
     padding: var(--s2);
   }
@@ -1321,7 +1326,6 @@ button.episode-row:hover {
   }
 
   .hero-actions .button {
-    flex: none;
     min-width: 148px;
   }
 
@@ -1350,6 +1354,8 @@ button.episode-row:hover {
 
   .hero-image {
     height: auto;
+    order: 1;
+    aspect-ratio: 1;
   }
 
   .proof-grid {
@@ -1468,6 +1474,10 @@ button.episode-row:hover {
 
 .switcher-card {
   padding: var(--s4);
+}
+
+.switcher-preview.switcher-enter {
+  animation: enter var(--speed);
 }
 
 .tag-row {
