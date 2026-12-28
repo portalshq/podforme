@@ -1,20 +1,28 @@
 import http from 'node:http';
+import { armReferrals } from './referral-events.mjs';
+import { pathToFileURL } from 'node:url';
+import { armMail, captureDraft, enabled, giftFor, inviteGift, listen, rateEpisode } from './lifecycle.mjs';
+import { handleLink } from './listen-links.mjs';
+import { receiveTestimonial } from './testimonials.mjs';
 import { isIP } from 'node:net';
 import { pipeline } from 'node:stream/promises';
 import { recording, openRecording, removeRecording } from './audio-storage.mjs';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { statSync, createReadStream, existsSync, unlinkSync } from 'node:fs';
 import { join, resolve, extname } from 'node:path';
-import { DEFAULT_PROFILE, FUNNEL_STEPS, normalizeTimeZone } from './editorial.mjs';
+import { DEFAULT_PROFILE, FUNNEL_STEPS, normalizeTimeZone, validateProfile } from './editorial.mjs';
+import { generateTasteConcepts } from './program.mjs';
 import {
   db,
   root,
   media,
   now,
   session,
+  hash,
   record,
   transaction,
   publicShow,
+  publicSources,
   currentPreview,
   setState,
   orderFor,
@@ -27,9 +35,12 @@ import {
   handleWebhook,
   manageBilling,
   refreshSubscriptions,
+  cancellationFor,
+  refreshCancellation,
 } from './billing.mjs';
 import { generatePreview, generationAvailable, libraryFor, processQueue, schedule, updateShowTopics } from './jobs.mjs';
 import { authenticate, authenticated, logout, requestCode } from './login.mjs';
+import { saveCancellationNote, saveCancellationReason } from './cancellation.mjs';
 
 const cookieName = 'pf_session';
 const loginCookie = 'pf_login';
@@ -52,9 +63,9 @@ function json(res, status, value, extra = {}) {
   });
   res.end(JSON.stringify(value));
 }
-function getSession(res, url, cookies) {
+async function getSession(res, url, cookies) {
   const id = cookies[cookieName];
-  let s = id && /^[a-f0-9]{64}$/.test(id) ? session(id) : null;
+  let s = id && /^[a-f0-9]{64}$/.test(id) ? await session(id) : null;
   if (!s) {
     const id = randomBytes(32).toString('hex'),
       created = now();
@@ -65,7 +76,7 @@ function getSession(res, url, cookies) {
       ref: safeCampaign(url.searchParams.get('ref')),
     };
     const variant = 'A';
-    db.prepare(
+    await db.prepare(
       'INSERT INTO sessions(id,created,updated,profile,step,variant,attribution) VALUES(?,?,?,?,?,?,?)',
     ).run(
       id,
@@ -76,7 +87,9 @@ function getSession(res, url, cookies) {
       variant,
       JSON.stringify(attribution),
     );
-    s = db.prepare('SELECT * FROM sessions WHERE id=?').get(id);
+    s = await db.prepare('SELECT * FROM sessions WHERE id=?').get(id);
+    if (attribution.ref && await db.prepare('SELECT 1 FROM referrals WHERE code=?').get(attribution.ref))
+      await record(s, 'referral_arrived', { share_id: hash(attribution.ref), source_product: 'podforme' }, 'server');
     res.setHeader('Set-Cookie', cookie(cookieName, id));
   }
   return s;
@@ -104,10 +117,10 @@ const browserEventNames = new Set([
   'checkout_started',
   'offer_viewed',
 ]);
-function sessionView(s, account) {
-  const pv = currentPreview(s);
-  const order = orderFor(s.id);
-  const profile = { ...DEFAULT_PROFILE, ...JSON.parse(s.profile) };
+async function sessionView(s, account) {
+  const [pv, order] = await Promise.all([currentPreview(s), orderFor(s.id)]);
+  const active = await activeOrder(s.id, order);
+  const { conceptOptions, ...profile } = { ...DEFAULT_PROFILE, ...JSON.parse(s.profile) };
   profile.timezone = normalizeTimeZone(profile.timezone);
   let step = s.step;
   let preview = null;
@@ -140,17 +153,23 @@ function sessionView(s, account) {
       stage: content.script ? 2 : content.plan ? 1 : 0,
       error: legacy ? 'Create a new recording with your saved choices.' : pv.error,
       content: ready ? publicShow(content) : null,
+      sources: status === 'failed' ? [] : publicSources(content),
       audio: ready ? '/api/audio/' + pv.id : null,
     };
     if (!ready) step = 'generate';
-    else if (account && activeOrder(s.id)) {
+    else if (account && active) {
       step = 'activation';
-      library = libraryFor(s, order);
+      library = await libraryFor(s, active);
     } else if (order?.subscription) step = 'login';
     else step = 'checkout';
   } else if (!editableSteps.includes(step)) step = 'email';
+  if (!pv && !profile.conceptGuide) {
+    profile.concepts = [];
+    if (step === 'email') step = 'tasteTest';
+  }
   return {
     profile,
+    ...(step === 'tasteTest' && conceptOptions ? { conceptOptions } : {}),
     started: !!s.started,
     step,
     editableSteps,
@@ -161,7 +180,10 @@ function sessionView(s, account) {
     offer,
     preview,
     library,
-    paymentEmail: order?.email || null,
+    cancellation: await cancellationFor(s, order),
+    paymentEmail: order?.email || active?.email || null,
+    followups: enabled,
+    gift: !order && !active && !!await giftFor(s),
   };
 }
 
@@ -176,16 +198,63 @@ async function body(req, raw = false) {
   const data = Buffer.concat(chunks);
   return raw ? data : JSON.parse(data.toString() || '{}');
 }
-function conflict(s) {
-  const view = sessionView(s);
-  const error = view.locked
+// function conflict(s) {
+//   const view = sessionView(s);
+//   const error = view.locked
+//     ? 'Your answers are locked for this show.'
+//     : 'Your preferences changed. Please review your saved answers.';
+//   return Object.assign(Error(error), { status: 409, state: view });
+// }
+
+async function profileConflict(current) {
+  const state = await sessionView(current);
+  const message = state.locked
     ? 'Your answers are locked for this show.'
-    : 'Your preferences changed. Please review your saved answers.';
-  return Object.assign(Error(error), { status: 409, state: view });
+    : 'Your preferences changed. Review your saved answers.';
+  return Object.assign(Error(message), { status: 409, state });
+}
+
+async function editableSession(id, revision) {
+  const current = await session(id);
+  if (!current) throw Error('This session has ended. Reload to start again.');
+  if (await currentPreview(current) || (revision !== undefined && current.rev !== revision))
+    throw await profileConflict(current);
+  return current;
+}
+
+const pendingTasteTests = new Map();
+async function tasteTest(req, s, revision) {
+  const current = await editableSession(s.id, revision);
+  const view = await sessionView(current);
+  if (view.step !== 'tasteTest') throw Error('Finish your preferences before choosing episode ideas.');
+  if (view.conceptOptions) return view.conceptOptions;
+
+  const key = current.id + ':' + current.rev;
+  if (pendingTasteTests.has(key)) return pendingTasteTests.get(key);
+  if (!allowRequest(req, 'taste-test', 6))
+    throw Object.assign(Error('Please wait a minute before trying again.'), { status: 429 });
+  const profile = validateProfile(view.profile, true);
+  const request = generateTasteConcepts(profile)
+    .catch(() => {
+      throw Object.assign(Error('We couldn’t create your episode ideas. Your answers are saved.'), { status: 503 });
+    })
+    .then(concepts => transaction(async () => {
+      const latest = await editableSession(current.id, current.rev);
+      const saved = JSON.parse(latest.profile);
+      if (saved.conceptOptions) return saved.conceptOptions;
+      const conceptOptions = concepts.map(concept => ({ id: randomUUID(), ...concept }));
+      await db.prepare('UPDATE sessions SET profile=?, updated=? WHERE id=?').run(
+        JSON.stringify({ ...saved, conceptOptions }), now(), latest.id,
+      );
+      return conceptOptions;
+    }))
+    .finally(() => pendingTasteTests.delete(key));
+  pendingTasteTests.set(key, request);
+  return request;
 }
 
 async function audio(req, res, pv, owner) {
-  const item = recording(pv.id, owner);
+  const item = await recording(pv.id, owner);
   const path = join(media, pv.id + '.mp3');
   if (!item && !existsSync(path)) {
     res.writeHead(404);
@@ -286,7 +355,15 @@ export async function handleRequest(req, res) {
         return res.end('Open the private PodForMe mobile test link again.');
       }
     }
+    if (path.startsWith('/listen/') || path.startsWith('/stack/'))
+      return await handleLink(req, res, path, cookie, audio);
+    if (path === '/api/webhooks/resend' && req.method === 'POST') {
+      const raw = await body(req, true);
+      return json(res, await receiveTestimonial(raw, req.headers), {});
+    }
     if (path === '/api/webhooks/stripe' && req.method === 'POST') {
+      if (!req.headers['stripe-signature'])
+        return json(res, 400, { error: 'Unable to verify this event.' });
       const raw = await body(req, true);
       try {
         await handleWebhook(raw, req.headers['stripe-signature']);
@@ -310,10 +387,11 @@ export async function handleRequest(req, res) {
       const cookies = Object.fromEntries(
         (req.headers.cookie || '').split(';').map((item) => item.trim().split('=')),
       );
-      const account = authenticated(cookies[loginCookie]);
-      const s = account || getSession(res, url, cookies);
+      const cancellationRequest = ['/api/cancellation/confirmation', '/api/cancellation/feedback'].includes(path);
+      const account = await authenticated(cookies[loginCookie], cancellationRequest);
+      const s = account || await getSession(res, url, cookies);
       if (path === '/api/logout' && req.method === 'POST') {
-        logout(cookies[loginCookie]);
+        await logout(cookies[loginCookie]);
         res.setHeader('Set-Cookie', [cookie(loginCookie, '', 0), cookie(cookieName, '', 0)]);
         return json(res, 200, { ok: true });
       }
@@ -328,42 +406,47 @@ export async function handleRequest(req, res) {
         if (!allowRequest(req, 'verify', 20))
           return json(res, 429, { error: 'Please wait before trying again.' });
         const b = await body(req);
-        const login = authenticate(b.email, b.code);
+        const login = await authenticate(b.email, b.code);
         res.setHeader('Set-Cookie', [cookie(loginCookie, login.token), cookie(cookieName, '', 0)]);
-        return json(res, 200, sessionView(login.account, login.account));
+        return json(res, 200, await sessionView(login.account, login.account));
       }
-      if (path === '/api/session' && req.method === 'GET') return json(res, 200, sessionView(s, account));
+      if (path === '/api/session' && req.method === 'GET') return json(res, 200, await sessionView(s, account));
+      if (path === '/api/taste-test' && req.method === 'POST') {
+        const { revision } = await body(req);
+        const conceptOptions = await tasteTest(req, s, revision);
+        return json(res, 200, { conceptOptions });
+      }
       if (path === '/api/profile' && req.method === 'POST') {
         const b = await body(req);
-        const saved = transaction(() => {
-          const latest = session(s.id);
-          if (!latest) throw Error('This session has ended. Reload to start again.');
-          if (currentPreview(latest) || b.revision !== latest.rev) throw conflict(latest);
+        const saved = await transaction(async () => {
+          const latest = await editableSession(s.id, b.revision);
+          // if (currentPreview(latest) || b.revision !== latest.rev) throw conflict(latest);
           if (!editableSteps.includes(b.step)) throw Error('Invalid questionnaire step');
-          return setState(latest, b.profile, b.step);
+          return await setState(latest, b.profile, b.step);
         });
-        return json(res, 200, sessionView(saved));
+        return json(res, 200, await sessionView(saved));
       }
       if (path === '/api/start' && req.method === 'POST') {
-        if (currentPreview(s) && sessionView(s, account).legacy) {
-          const fresh = getSession(res, url, {});
-          db.prepare("UPDATE sessions SET step=?,started=1,updated=? WHERE id=?").run(
+        if (await currentPreview(s) && (await sessionView(s, account)).legacy) {
+          const fresh = await getSession(res, url, {});
+          await db.prepare("UPDATE sessions SET step=?,started=1,updated=? WHERE id=?").run(
             FUNNEL_STEPS[0],
             now(),
             fresh.id,
           );
-          return json(res, 200, sessionView(session(fresh.id)));
+          return json(res, 200, await sessionView(await session(fresh.id)));
         }
-        if (!currentPreview(s) && s.step === 'landing') {
-          db.prepare(
+        if (!await currentPreview(s) && s.step === 'landing') {
+          await db.prepare(
             "UPDATE sessions SET step=?,started=1,updated=? WHERE id=? AND step='landing'",
           ).run(FUNNEL_STEPS[0], now(), s.id);
         }
-        return json(res, 200, sessionView(session(s.id), account));
+        return json(res, 200, await sessionView(await session(s.id), account));
       }
       if (path === '/api/consent' && req.method === 'POST') {
         const b = await body(req);
-        db.prepare('UPDATE sessions SET consent=? WHERE id=?').run(b.enabled === true ? 1 : 0, s.id);
+        await db.prepare('UPDATE sessions SET consent=? WHERE id=?').run(b.enabled === true ? 1 : 0, s.id);
+        await armReferrals();
         return json(res, 200, { consent: b.enabled === true });
       }
       if (path === '/api/event' && req.method === 'POST') {
@@ -379,7 +462,7 @@ export async function handleRequest(req, res) {
           p.media_id = b.media_id;
         if (
           b.preview_id &&
-          db.prepare('SELECT 1 FROM previews WHERE session_id=? AND id=?').get(s.id, b.preview_id)
+          await db.prepare('SELECT 1 FROM previews WHERE session_id=? AND id=?').get(s.id, b.preview_id)
         )
           p.preview_id = b.preview_id;
         if (typeof b.milestone === 'string' && /^[a-z0-9_.:-]{1,40}$/.test(b.milestone))
@@ -390,65 +473,111 @@ export async function handleRequest(req, res) {
           p.offer_id = offer.id;
         }
         if (b.name === 'proof_viewed') p.proof_id = 'editorial_sample';
-        record(s, b.name, p);
+        await record(s, b.name, p);
         return json(res, 200, { ok: true });
       }
       if (path === '/api/preview' && req.method === 'POST') {
         const b = await body(req);
-        const latest = transaction(() => {
-          const current = session(s.id);
+        const latest = await transaction(async () => {
+          const current = await session(s.id);
           if (!current) throw Error('This session has ended. Reload to start again.');
-          const existing = currentPreview(current);
+          const existing = await currentPreview(current);
           if (existing && existing.status !== 'failed' && !JSON.parse(existing.content).ideas) return current;
-          if (!existing && b.revision !== undefined && b.revision !== current.rev) throw conflict(current);
+          // if (!existing && b.revision !== undefined && b.revision !== current.rev) throw conflict(current);
+          if (!existing && b.revision !== undefined && b.revision !== current.rev) throw await profileConflict(current);
           if (!allowRequest(req, 'preview', 6))
             throw Object.assign(Error('Please wait a minute before trying again.'), { status: 429 });
           if (existing && JSON.parse(existing.content).ideas) {
-            db.prepare("UPDATE previews SET status='failed',content='{}' WHERE id=?").run(existing.id);
-            db.prepare("UPDATE sessions SET step='generate' WHERE id=?").run(current.id);
+            await db.prepare("UPDATE previews SET status='failed',content='{}' WHERE id=?").run(existing.id);
+            await db.prepare("UPDATE sessions SET step='generate' WHERE id=?").run(current.id);
           }
           const profile = existing ? JSON.parse(current.profile) : (b.profile ?? JSON.parse(current.profile));
-          if (!generationAvailable && !existing) return setState(current, profile, 'email');
-          generatePreview(current, profile);
-          return session(current.id);
+          if (!generationAvailable && !existing) return await setState(current, profile, 'email');
+          await generatePreview(current, profile);
+          const saved = await session(current.id);
+          await captureDraft(saved, b.followups === true);
+          return saved;
         });
-        if (!currentPreview(latest))
+        if (!await currentPreview(latest))
           return json(res, 503, {
             error: 'Show creation is temporarily unavailable. Your answers are saved.',
-            state: sessionView(latest),
+            state: await sessionView(latest),
           });
-        processQueue();
-        return json(res, 202, sessionView(latest, account));
+        await processQueue();
+        return json(res, 202, await sessionView(latest, account));
       }
       if (path === '/api/offer' && req.method === 'POST') {
-        const pv = currentPreview(s);
+        const pv = await currentPreview(s);
         if (pv?.status !== 'ready' || !JSON.parse(pv.content).episodes)
           throw Error('Create your preview first.');
-        if (!orderFor(s.id)?.subscription)
-          db.prepare("UPDATE sessions SET step='checkout',updated=? WHERE id=?").run(now(), s.id);
-        return json(res, 200, sessionView(session(s.id), account));
+        if (!(await orderFor(s.id))?.subscription)
+          await db.prepare("UPDATE sessions SET step='checkout',updated=? WHERE id=?").run(now(), s.id);
+        return json(res, 200, await sessionView(await session(s.id), account));
+      }
+      if (path === '/api/gift' && req.method === 'POST') {
+        if (!allowRequest(req, 'gift', 3) || (await currentPreview(s))?.status !== 'ready')
+          return json(res, 429, { error: 'Please try again later.' });
+        return json(res, 202, await inviteGift(s));
       }
       if (path === '/api/checkout' && req.method === 'POST') {
-        if (currentPreview(s)?.status !== 'ready' || s.step !== 'checkout')
+        if ((await currentPreview(s))?.status !== 'ready' || s.step !== 'checkout')
           throw Error('Open your offer first.');
         if (!allowRequest(req, 'checkout', 8))
           return json(res, 429, { error: 'Please wait a minute before trying again.' });
-        return json(res, 200, await beginCheckout(s));
+        const { billing } = await body(req);
+        return json(res, 200, await beginCheckout(s, billing));
       }
       if (path === '/api/checkout/confirm' && req.method === 'POST') {
         const { id } = await body(req);
         await confirmCheckout(s, id);
-        return json(res, 200, sessionView(session(s.id), account));
+        return json(res, 200, await sessionView(await session(s.id), account));
       }
       if (path === '/api/billing' && req.method === 'POST') {
         if (!account) return json(res, 401, { error: 'Sign in to manage your subscription.' });
         return json(res, 200, await manageBilling(s));
       }
+      if (path === '/api/billing/cancel' && req.method === 'POST') {
+        if (!account) return json(res, 401, { error: 'Sign in to manage your subscription.' });
+        return json(res, 200, await manageBilling(s, false, true));
+      }
+      if (path === '/api/cancellation/confirmation' && req.method === 'POST') {
+        if (!account) return json(res, 401, { error: 'Sign in to view your subscription confirmation.' });
+        await refreshCancellation(s);
+        return json(res, 200, await sessionView(await session(s.id), account));
+      }
+      if (path === '/api/cancellation/feedback' && req.method === 'POST') {
+        if (!account) return json(res, 401, { error: 'Sign in to share cancellation feedback.' });
+        const confirmation = await cancellationFor(s);
+        if (!confirmation)
+          return json(res, 409, { error: 'Your subscription does not have a cancellation confirmation yet.' });
+        const b = await body(req);
+        if (!b || typeof b !== 'object' || Array.isArray(b)) throw Error('Invalid cancellation feedback.');
+        let saved;
+        if (Object.hasOwn(b, 'reason_code')) {
+          saved = await saveCancellationReason({
+            db,
+            sessionId: s.id,
+            order: await orderFor(s.id),
+            outcome: confirmation.kind,
+            annualPriceId: process.env.STRIPE_ANNUAL_PRICE_ID,
+            reasonCode: b.reason_code,
+          });
+        } else if (Object.hasOwn(b, 'note')) {
+          saved = await saveCancellationNote({ db, sessionId: s.id, note: b.note });
+        } else throw Error('Choose a cancellation reason or add a note.');
+        console.info('[podforme:cancellation] feedback recorded', {
+          session: hash(s.id).slice(0, 16),
+          outcome: saved.outcome,
+          reasonCode: saved.reason_code,
+          hasNote: !!saved.note,
+        });
+        return json(res, 200, { reason_code: saved.reason_code, note: saved.note });
+      }
       if (path === '/api/topics' && req.method === 'POST') {
-        if (!account || !activeOrder(s.id)) return json(res, 401, { error: 'Sign in to edit your show.' });
+        if (!account || !await activeOrder(s.id)) return json(res, 401, { error: 'Sign in to edit your show.' });
         const changes = await body(req);
-        transaction(() => updateShowTopics(s, changes));
-        return json(res, 200, sessionView(s, account));
+        await transaction(() => updateShowTopics(s, changes));
+        return json(res, 200, await sessionView(s, account));
       }
       if (['/api/feedback', '/api/progress', '/api/episodes/retry'].includes(path) && req.method === 'POST') {
         if (!account) return json(res, 401, { error: 'Sign in to open your show.' });
@@ -456,25 +585,26 @@ export async function handleRequest(req, res) {
         if (path === '/api/episodes/retry') {
           if (!allowRequest(req, 'episode', 3))
             return json(res, 429, { error: 'Please wait a minute before trying again.' });
-          db.prepare(
+          await db.prepare(
             "UPDATE episodes SET status='generating',error=NULL WHERE id=(SELECT id FROM episodes WHERE session_id=? ORDER BY day DESC LIMIT 1) AND status='failed'",
           ).run(s.id);
-          processQueue();
-          return json(res, 200, sessionView(s, account));
+          await processQueue();
+          return json(res, 200, await sessionView(s, account));
         }
-        const episode = db
+        const episode = await db
           .prepare("SELECT * FROM episodes WHERE session_id=? AND id=? AND status='ready'")
           .get(s.id, b.id);
         if (!episode) return json(res, 404, { error: 'Episode unavailable.' });
         if (path === '/api/progress') {
           if (!Number.isFinite(b.seconds) || b.seconds < 0) throw Error('Invalid playback position.');
           const finished = episode.duration > 0 && b.seconds >= episode.duration * 0.9;
-          transaction(() => {
-            db.prepare('UPDATE episodes SET position=? WHERE id=?').run(
+          await transaction(async () => {
+            await db.prepare('UPDATE episodes SET position=? WHERE id=?').run(
               Math.min(b.seconds, episode.duration),
               episode.id,
             );
-            if (finished) db.prepare('INSERT OR IGNORE INTO episode_completions VALUES(?)').run(episode.id);
+            await listen(episode, b.playedSeconds);
+            if (finished) await db.prepare('INSERT OR IGNORE INTO episode_completions VALUES(?)').run(episode.id);
           });
           return json(res, 200, { ok: true, finished });
         }
@@ -482,32 +612,27 @@ export async function handleRequest(req, res) {
         const saved = b.value === 'save' ? !episode.saved : !!episode.saved;
         const feedback =
           b.value === 'save' ? episode.feedback : episode.feedback === b.value ? null : b.value;
-        db.prepare('UPDATE episodes SET feedback=?,saved=? WHERE id=?').run(
-          feedback,
-          Number(saved),
-          episode.id,
-        );
-        record(s, 'feedback_submitted', { value: b.value });
+        if (b.value === 'save') {
+          await db.prepare('UPDATE episodes SET saved=? WHERE id=?').run(Number(saved), episode.id);
+          await record(s, 'feedback_submitted', { value: b.value });
+        } else await rateEpisode(s, episode, feedback);
         return json(res, 200, { feedback, saved });
       }
       if (path === '/api/delete' && req.method === 'POST') {
-        if (orderFor(s.id))
+        if (await orderFor(s.id) || await activeOrder(s.id))
           return json(res, 409, { error: 'Manage your subscription before deleting this account.' });
-        const pvs = db.prepare('SELECT id FROM previews WHERE session_id=?').all(s.id);
+        const pvs = await db.prepare('SELECT id FROM previews WHERE session_id=?').all(s.id);
         for (const preview of pvs) await removeRecording(preview.id, s.id);
-        if (orderFor(s.id)) return json(res, 409, { error: 'Manage your subscription before deleting this account.' });
-        db.exec('BEGIN');
-        try {
+        if (await orderFor(s.id) || await activeOrder(s.id)) return json(res, 409, { error: 'Manage your subscription before deleting this account.' });
+        await transaction(async () => {
+          if (await orderFor(s.id) || await activeOrder(s.id))
+            throw Object.assign(Error('Manage your subscription before deleting this account.'), { status: 409 });
           for (const tbl of ['events', 'previews'])
-            db.prepare('DELETE FROM ' + tbl + ' WHERE session_id=?').run(s.id);
-          if (db.prepare("SELECT 1 FROM sqlite_master WHERE name='leads'").get())
-            db.prepare('DELETE FROM leads WHERE session_id=?').run(s.id);
-          db.prepare('DELETE FROM sessions WHERE id=?').run(s.id);
-          db.exec('COMMIT');
-        } catch (e) {
-          db.exec('ROLLBACK');
-          throw e;
-        }
+            await db.prepare('DELETE FROM ' + tbl + ' WHERE session_id=?').run(s.id);
+          if (await db.prepare("SELECT 1 FROM sqlite_master WHERE name='leads'").get())
+            await db.prepare('DELETE FROM leads WHERE session_id=?').run(s.id);
+          await db.prepare('DELETE FROM sessions WHERE id=?').run(s.id);
+        });
         for (const p of pvs)
           for (const ext of ['.mp3', '.txt', '.aiff'])
             try {
@@ -518,13 +643,13 @@ export async function handleRequest(req, res) {
       }
       if (path.startsWith('/api/audio/') && req.method === 'GET') {
         const id = path.slice(11),
-          pv = db
+          pv = await db
             .prepare("SELECT * FROM previews WHERE id=? AND session_id=? AND status='ready'")
             .get(id, s.id);
         if (pv && JSON.parse(pv.content).episodes) return await audio(req, res, pv, s.id);
         const episode =
           account &&
-          db.prepare("SELECT id FROM episodes WHERE id=? AND session_id=? AND status='ready'").get(id, s.id);
+          await db.prepare("SELECT id FROM episodes WHERE id=? AND session_id=? AND status='ready'").get(id, s.id);
         if (!episode) return json(res, 404, { error: 'Audio unavailable' });
         return await audio(req, res, episode, s.id);
       }
@@ -535,8 +660,8 @@ export async function handleRequest(req, res) {
       return res.end();
     }
     const file =
-      path === '/editorial.mjs'
-        ? join(root, 'src/editorial.mjs')
+      path === '/editorial.mjs' || path === '/src/cancellation.mjs'
+        ? join(root, path === '/editorial.mjs' ? 'src/editorial.mjs' : 'src/cancellation.mjs')
         : path === '/' ||
             [
               '/start',
@@ -545,6 +670,7 @@ export async function handleRequest(req, res) {
               '/today',
               '/login',
               '/checkout/return',
+              '/subscription/confirmation',
               '/privacy',
               '/thanks',
               '/activation',
@@ -553,7 +679,8 @@ export async function handleRequest(req, res) {
             ].includes(path)
           ? join(root, 'public/index.html')
           : resolve(root, 'public', '.' + path);
-    if (!file.startsWith(root + '/public/') && file !== join(root, 'src/editorial.mjs'))
+    if (!file.startsWith(root + '/public/') &&
+      ![join(root, 'src/editorial.mjs'), join(root, 'src/cancellation.mjs')].includes(file))
       return json(res, 404, { error: 'Not found' });
     if (!existsSync(file) || !statSync(file).isFile()) return json(res, 404, { error: 'Not found' });
     res.writeHead(200, {
@@ -572,7 +699,7 @@ export async function handleRequest(req, res) {
   }
 }
 
-if (!process.env.VERCEL || process.argv.includes('--dev')) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const host = process.env.HOST || '127.0.0.1';
   const port = Number(process.env.PORT || 5173);
   const viteDev = process.argv.includes('--dev');
@@ -580,7 +707,7 @@ if (!process.env.VERCEL || process.argv.includes('--dev')) {
   const server = http.createServer((req, res) => {
     const path = (req.url || '').split('?')[0];
     const apiRequest = path === '/api' || path.startsWith('/api/');
-    if (vite && !apiRequest && path !== '/sample') {
+    if (vite && !apiRequest && path !== '/sample' && !path.startsWith('/listen/') && !path.startsWith('/stack/')) {
       securityHeaders(res, { viteDev: true });
       vite.middlewares(req, res, () => void handleRequest(req, res));
     } else {
@@ -596,11 +723,15 @@ if (!process.env.VERCEL || process.argv.includes('--dev')) {
       appType: 'spa',
     });
   }
+  await schedule();
+  await armMail();
+  await armReferrals();
   server.listen(port, host, () =>
     console.log(
       'PodForMe available at http://' + host + ':' + port + (vite ? ' with Vite middleware' : ''),
     ),
   );
-  schedule();
-  if (offer.available && !mobileTest) setInterval(() => void refreshSubscriptions(), 300000).unref();
+  if (offer.available && !mobileTest) setInterval(() => {
+    void refreshSubscriptions().catch(() => console.error('Could not refresh subscriptions.'));
+  }, 300000).unref();
 }

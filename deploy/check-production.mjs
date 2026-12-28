@@ -9,7 +9,7 @@ import {
 
 const env = process.env;
 const origin = 'https://podforme.com';
-const accountId = 'acct_1Ur5aPPGmsvjoFBC';
+const accountId = 'acct_1Ur7DxGS13eAip5j';
 const events = [
   'checkout.session.completed', 'checkout.session.async_payment_succeeded',
   'checkout.session.async_payment_failed', 'invoice.paid', 'invoice.payment_failed',
@@ -37,14 +37,14 @@ await check('Production origin', () => {
 await check('Stripe live subscription', async () => {
   requireConfig(env.STRIPE_ACCOUNT_ID === accountId, 'ExpectedPodForMeLiveAccount');
   requireConfig(/^(rk|sk)_live_/.test(env.STRIPE_SECRET_KEY || ''), 'MissingLiveKey');
-  requireConfig(env.STRIPE_PRICE_ID, 'MissingPrice');
+  requireConfig(env.STRIPE_ANNUAL_PRICE_ID, 'MissingPrice');
   const stripe = new Stripe(env.STRIPE_SECRET_KEY, { timeout: 15000, maxNetworkRetries: 1 });
   const account = await stripe.accounts.retrieveCurrent();
   requireConfig(account.id === accountId && account.charges_enabled, 'AccountNotReady');
-  const price = await stripe.prices.retrieve(env.STRIPE_PRICE_ID);
+  const price = await stripe.prices.retrieve(env.STRIPE_ANNUAL_PRICE_ID);
   requireConfig(price.active && price.livemode && price.currency === 'usd' &&
-    price.unit_amount === Number(env.PLAN_PRICE_CENTS || 999) &&
-    price.recurring?.interval === 'month' && price.recurring.interval_count === 1, 'IncorrectMonthlyPrice');
+    price.unit_amount === 12000 &&
+    price.recurring?.interval === 'year' && price.recurring.interval_count === 1, 'IncorrectAnnualPrice');
 });
 
 await check('Stripe webhook', async () => {

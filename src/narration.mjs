@@ -6,12 +6,26 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { AudioFile, FFmpegAudioMixer, createAudioProviderRegistryFromEnv } from '@portalshq/capability-audio';
+import { AudioFile, FFmpegAudioMixer, GoogleCloudAudioProvider, createAudioProviderRegistryFromEnv } from '@portalshq/capability-audio';
+import { googleCloudTokenProvider } from './google-cloud.mjs';
 import { saveRecording, s3Enabled } from './audio-storage.mjs';
 
 const run = promisify(execFile);
-const providers = s3Enabled || process.env.AUDIO_SPEECH_PROVIDER
-  ? createAudioProviderRegistryFromEnv(process.env) : null;
+function speechProvider() {
+  if (!process.env.AUDIO_SPEECH_PROVIDER) return null;
+  if (process.env.AUDIO_SPEECH_PROVIDER === 'google-cloud' && process.env.VERCEL) {
+    return new GoogleCloudAudioProvider({
+      projectId: process.env.GOOGLE_CLOUD_PROJECT,
+      defaultVoiceId: process.env.GOOGLE_CLOUD_TTS_VOICE,
+      defaultLanguageCode: process.env.GOOGLE_CLOUD_TTS_LANGUAGE_CODE,
+      tokenProvider: googleCloudTokenProvider(),
+    });
+  }
+  const providers = createAudioProviderRegistryFromEnv(process.env);
+  return providers.get(providers.speechProvider);
+}
+
+const provider = speechProvider();
 
 function speak(key, script) {
   return new Promise((resolve, reject) => {
@@ -84,12 +98,11 @@ function sections(script) {
 }
 
 function checkDuration(duration, expectedMinutes) {
-  if (duration < 24 || (expectedMinutes && duration < expectedMinutes * 60 * 0.72))
+  if (duration < 30 || (expectedMinutes && duration < expectedMinutes * 60 * 0.72))
     throw Error('The recording ended early.');
 }
 
 async function narrateWithProvider(script, job, expectedMinutes, output) {
-  const provider = providers.get(providers.speechProvider);
   const directory = await mkdtemp(join(tmpdir(), 'podforme-audio-'));
   try {
     const files = [];
@@ -122,7 +135,7 @@ async function narrateWithProvider(script, job, expectedMinutes, output) {
 }
 
 export async function narrate(key, script, output, expectedMinutes, job) {
-  if (providers) return narrateWithProvider(script, job, expectedMinutes, output);
+  if (provider) return narrateWithProvider(script, job, expectedMinutes, output);
   const audio = [];
   for (const section of sections(script)) audio.push(await speak(key, section));
   const pcm = Buffer.concat(audio);
@@ -163,7 +176,14 @@ export async function narrate(key, script, output, expectedMinutes, job) {
     encoder.stdin.end(pcm);
     const [status] = await once(encoder, 'close');
     if (status !== 0) throw Error('The audio encoder failed.');
-    await rename(temporary, output);
+    if (s3Enabled) {
+      const audio = new AudioFile({
+        bytes: await readFile(temporary), contentType: 'audio/mpeg', extension: 'mp3',
+      });
+      await saveRecording(job, audio);
+    } else {
+      await rename(temporary, output);
+    }
     return duration;
   } finally {
     await rm(temporary, { force: true });

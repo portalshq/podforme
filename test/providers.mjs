@@ -10,10 +10,10 @@ const dir = process.env.DATA_DIR;
 const price = {
   id: 'price_podforme',
   currency: 'usd',
-  unit_amount: 999,
+  unit_amount: 12000,
   active: true,
   livemode: false,
-  recurring: { interval: 'month', interval_count: 1 },
+  recurring: { interval: 'year', interval_count: 1 },
 };
 const customer = 'cus_fixture';
 let checkout;
@@ -40,7 +40,7 @@ replace(stripe.checkout.sessions, 'create', async (input) => {
     payment_status: sequence === 1 ? 'unpaid' : 'paid',
     livemode: false,
     currency: 'usd',
-    amount_subtotal: 999,
+    amount_subtotal: 12000,
     customer,
     customer_details: {
       email: 'listener@example.org',
@@ -66,7 +66,7 @@ replace(stripe.subscriptions, 'retrieve', async (id) => {
     items: { data: [{ price, quantity: 1, current_period_end: Math.floor(Date.now() / 1000) + 86400 }] },
     latest_invoice: {
       id: status === 'active' ? 'in_test' : 'in_renewal',
-      customer, amount_paid: paid ? 999 : 0, status: paid ? 'paid' : 'open', currency: 'usd',
+      customer, amount_paid: paid ? 12000 : 0, status: paid ? 'paid' : 'open', currency: 'usd',
     },
   };
 });
@@ -81,7 +81,12 @@ const episode = {
 const script =
   'A founder shows a customer two versions of the same idea and asks which one they would actually use. ';
 const description = 'A daily exploration of the practical choices behind an emerging technology.';
+let tasteIdeas;
+const localFetch = globalThis.fetch;
 globalThis.fetch = async (url, options) => {
+  if (process.env.TURSO_TEST_DATABASE_URL && url instanceof Request &&
+      new URL(url.url).origin === 'http://127.0.0.1:' + new URL(process.env.TURSO_TEST_DATABASE_URL).port)
+    return localFetch(url, options);
   const input = JSON.parse(options.body);
   if (url === 'https://api.resend.com/emails') {
     const code = input.text.match(/\b\d{6}\b/)[0];
@@ -91,21 +96,43 @@ globalThis.fetch = async (url, options) => {
   assert.equal(url, 'https://api.openai.com/v1/responses');
   assert.equal(input.store, false);
   const data = JSON.parse(input.input);
+  if (data.listener) {
+    const selected = [tasteIdeas[0], tasteIdeas[2]].map(({ format, title, description }) => ({
+      format, title, description,
+    }));
+    assert.deepEqual(data.listener.examplesTheyChose, selected);
+  }
   let text;
   const annotations = [];
   const output = [];
-  if (input.tools) {
+  if (input.text?.format.name === 'taste_test') {
+    assert.deepEqual(data.interests, episode.topics);
+    assert.ok(data.focusPrompt.includes('sales lead'));
+    assert.equal(data.style, 'Analytical');
+    assert.equal(data.listenerName, undefined);
+    assert.equal(data.email, undefined);
+    assert.equal(data.alertPhone, undefined);
+    tasteIdeas = [
+      ['Case study', 'A founder’s first sales hire', 'Follow a team as it hands over its first customer conversation.', 'facade'],
+      ['Experiment', 'Can a model qualify a lead?', 'Compare a model’s shortlist with the founder’s actual sales calls.', 'sphere'],
+      ['Debate', 'Who should own the pitch?', 'Hear both sides of the choice between hiring and staying hands-on.', 'prism'],
+      ['Workshop', 'Build your first sales scorecard', 'Use the last five calls to decide what to measure before hiring.', 'book'],
+    ].map(([format, title, description, cover]) => ({ format, title, description, cover }));
+    text = JSON.stringify({ concepts: tasteIdeas });
+    appendFileSync(join(dir, 'calls'), 'taste\n');
+  } else if (input.tools) {
     assert.equal(data.brief, notes);
     output.push({ type: 'web_search_call', status: 'completed' });
     annotations.push(
       { type: 'url_citation', title: 'Source A', url: 'https://example.org/a' },
       { type: 'url_citation', title: 'Source B', url: 'https://example.org/b' },
+      { type: 'url_citation', title: 'Unused source', url: 'https://example.org/c' },
     );
     text = 'Research notes for the test program.';
     appendFileSync(join(dir, 'calls'), 'research\n');
   } else if (input.text) {
     assert.equal(data.brief, notes);
-    assert.equal(data.research.sources.length, 2);
+    assert.equal(data.research.sources.length, 3);
     const words = data.context ? data.listener.minutes * 148 : 140;
     const generated = { description, script: script.repeat(Math.round(words / 19)), evidence: [1, 2] };
     text = JSON.stringify(
@@ -162,4 +189,4 @@ class TestSpeech extends EventEmitter {
   close() {}
   terminate() {}
 }
-mock.module('ws', { exports: { default: TestSpeech } });
+mock.module('ws', { defaultExport: TestSpeech, namedExports: { WebSocket: TestSpeech } });

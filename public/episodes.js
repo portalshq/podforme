@@ -39,23 +39,22 @@ export function artwork(key, cls = 'cover') {
   return `<img class="${cls}" alt="" src="/media/covers/${esc(image)}.webp" width="305" height="305">`;
 }
 
+import { SAMPLE_SHOWS } from './sample-shows.js';
+
 export const SWITCHER_GOALS = [
   { id: 'decide', label: 'Make better decisions' },
+  { id: 'learn', label: 'Learn and master a skill' },
   { id: 'ahead', label: 'Stay informed' },
-  { id: 'career', label: 'Advance professionally' },
-  { id: 'learn', label: 'Learn a skill' },
-  { id: 'explore', label: 'Explore' },
-  { id: 'inspire', label: 'Entertain & inspire' },
 ];
 
 export const SWITCHER_STYLES = [
-  { id: 'clear', label: 'Clear & concise (5m)' },
+  { id: 'clear', label: 'Clear and concise' },
   { id: 'story', label: 'Story-driven' },
   { id: 'analytical', label: 'Analytical' },
   { id: 'conversational', label: 'Conversational' },
 ];
 
-export const SAMPLE_MATRIX = {
+const legacySampleMatrix = {
   decide: {
     clear: {
       showName: 'The Timekeepers',
@@ -286,6 +285,19 @@ export const SAMPLE_MATRIX = {
   },
 };
 
+// Other goals remain available to the personalized show preview.
+export const SAMPLE_MATRIX = {
+  ...legacySampleMatrix,
+  ...Object.fromEntries(Object.entries(SAMPLE_SHOWS).map(([goal, show]) => [
+    goal,
+    Object.fromEntries(Object.entries(show.styles).map(([style, episode]) => [style, {
+      ...episode, showName: show.name, topic: show.topic, premise: show.premise,
+      topics: show.tags, cover: show.cover, duration: 10,
+      audio: `/media/sampler/${goal}-${style}.mp3`,
+    }])),
+  ])),
+};
+
 export const GOAL_REVIEWS = {
   decide: {
     author: 'Maya R.',
@@ -371,7 +383,7 @@ export const LISTENER_CLIPS = [
 ];
 
 export function resolveSwitcher(goalId, styleId) {
-  const goal = SAMPLE_MATRIX[goalId] ? goalId : 'decide';
+  const goal = SWITCHER_GOALS.some((entry) => entry.id === goalId) ? goalId : 'decide';
   const style = SAMPLE_MATRIX[goal][styleId] ? styleId : 'clear';
   const item = SAMPLE_MATRIX[goal][style];
   const episode = {
@@ -384,27 +396,49 @@ export function resolveSwitcher(goalId, styleId) {
   return { goal, style, item, episode };
 }
 
+export function switcherEpisode(goalId, styleId) {
+  const { item, episode, style } = resolveSwitcher(goalId, styleId);
+  const label = SWITCHER_STYLES.find((entry) => entry.id === style).label;
+  return `<div class="switcher-detail">
+    <section class="switcher-episode" aria-label="Episode teaser">
+      <h3 class="heading switcher-episode-title">${esc(episode.title)}</h3>
+      <!--<p class="body meta">${esc(item.voice)}</p>-->
+      ${player(episode)}
+    </section>
+    <section class="switcher-episode-list" aria-label="Current episode">
+      <h3 class="heading">Current episode</h3>
+        <button type="button" class="switcher-episode-button" data-act="sample-episode">
+          ${artwork(item.cover, 'switcher-episode-art')}
+          <span class="episode-copy">
+            <span class="heading">${esc(episode.title)}</span>
+            <span class="body meta">${esc(item.topics.join(' · '))}</span>
+          </span>
+          <span class="body episode-status">Preview</span>
+        </button>
+    </section>
+  </div>`;
+}
+
 export function switcherPreview(goalId, styleId) {
-  const { item, episode } = resolveSwitcher(goalId, styleId);
+  const { item } = resolveSwitcher(goalId, styleId);
   return `<div class="show-identity">
       ${artwork(item.cover)}
       <div>
-        <p class="body meta">${esc(item.showName)} · ${item.duration} min</p>
-        <h3 class="heading">${esc(item.title)}</h3>
+        <h3 class="heading">${esc(item.showName)}</h3>
         <div class="tag-row">
           ${item.topics.map((tag) => `<span class="body tag-chip">${esc(tag)}</span>`).join('')}
         </div>
-        <p class="body why-fits"><strong>Why this fits:</strong> ${esc(item.whyItFits)}</p>
+        <p class="body why-fits">${esc(item.premise)}</p>
       </div>
     </div>
-    ${offerPreview(item.cover, episode)}`;
+    <div data-switcher-episode>${switcherEpisode(goalId, styleId)}</div>`;
 }
 
 export function sampleSwitcher(goalId, styleId) {
   const { goal, style } = resolveSwitcher(goalId, styleId);
   return `<section id="sample" class="sample-switcher" aria-label="Interactive sample show switcher">
     <div class="switcher-head">
-      <h2 class="heading">Hear how your goal and style change the show</h2>
+      <h2 class="heading">Hear how PodForMe sounds</h2>
       <p class="body meta">Switch goal and presentation style to hear a real preview clip.</p>
     </div>
     <div class="switcher-pills" role="tablist" aria-label="Sample goals">
@@ -413,7 +447,7 @@ export function sampleSwitcher(goalId, styleId) {
       ).join('')}
     </div>
     <div class="primary-card switcher-card">
-      <div class="switcher-preview" data-switcher-preview>
+      <div class="switcher-preview" data-switcher-preview data-goal="${goal}">
         ${switcherPreview(goal, style)}
       </div>
       <div class="switcher-footer">
@@ -526,22 +560,37 @@ export function episodeList({ cover, episodes }, title, current = '') {
 }
 
 export function showCard(show, heading, current) {
-  const currentEpisode = show.episodes.find((ep) => ep.id === current);
   return `<div class="primary-card show-card">${identity(show)}
-    ${currentEpisode ? player(currentEpisode, true) : ''}
     ${episodeList(show, heading, current)}
   </div>`;
 }
 
 function audioElement(episode, controls = 'controls') {
-  return `<audio class="tracked-audio" id="preview-player" ${controls} preload="metadata"
+  return `<audio class="tracked-audio" id="preview-player" ${controls} controlsList="nodownload noplaybackrate" preload="metadata"
     data-media-id="${esc(episode.id)}" src="${esc(episode.audio)}" aria-label="Play ${esc(episode.title)}"></audio>`;
+}
+
+export function sourceList(sources, label = 'Sources') {
+  if (!sources?.length) return '';
+  return `<details class="source-list body">
+    <summary>${label} (${sources.length})</summary>
+    <ul>
+      ${sources.map(({ title, url }) => {
+        const host = new URL(url).hostname;
+        return `<li><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">
+          ${esc(title)} <span aria-hidden="true">↗</span>
+          ${title === host ? '' : `<span class="meta body">${esc(host)}</span>`}
+        </a></li>`;
+      }).join('')}
+    </ul>
+  </details>`;
 }
 
 export function player(episode, listening = false) {
   return `<div class="player">${listening ? `<h2 class="heading">${esc(episode.title)}</h2>` : ''}
     ${audioElement(episode)}
     <p class="body meta">${episode.preview ? 'Audio preview · ' : ''}AI narration</p>
+    ${sourceList(episode.sources)}
   </div>`;
 }
 
@@ -551,48 +600,8 @@ export function offerPreview(cover, episode) {
       ${episodeArt(cover, 1)}
       <div>
         <h3 class="heading">${esc(episode.title)}</h3>
-        <p class="body meta">Audio preview · AI narration</p>
       </div>
-      <button class="preview-toggle" type="button" data-act="play" data-value="${esc(episode.id)}" aria-label="Play preview"></button>
     </div>
-    ${audioElement(episode, 'hidden')}
-    <div class="preview-timeline body">
-      <span class="elapsed">0:00</span>
-      <input type="range" aria-label="Preview position" min="0" max="0" step="any" value="0" disabled>
-      <span class="duration">--:--</span>
-    </div>
+    ${player(episode)}
   </section>`;
-}
-
-export function bindOfferPreview(audio) {
-  const preview = audio.closest('.offer-preview');
-  const toggle = preview.querySelector('.preview-toggle');
-  const seek = preview.querySelector('input');
-  const elapsed = preview.querySelector('.elapsed');
-  const duration = preview.querySelector('.duration');
-  const time = (seconds) =>
-    Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0');
-
-  function updatePosition() {
-    if (!Number.isFinite(audio.duration) || audio.duration <= 0) return;
-    seek.disabled = false;
-    seek.max = audio.duration;
-    seek.value = audio.currentTime;
-    seek.style.setProperty('--played', `${(audio.currentTime / audio.duration) * 100}%`);
-    elapsed.textContent = time(audio.currentTime);
-    duration.textContent = time(audio.duration);
-    seek.setAttribute('aria-valuetext', `${elapsed.textContent} of ${duration.textContent}`);
-  }
-  function updateButton() {
-    const playing = !audio.paused && !audio.ended;
-    toggle.classList.toggle('playing', playing);
-    toggle.setAttribute('aria-label', playing ? 'Pause preview' : 'Play preview');
-  }
-  seek.addEventListener('input', () => {
-    audio.currentTime = Number(seek.value);
-  });
-  audio.addEventListener('loadedmetadata', updatePosition);
-  audio.addEventListener('timeupdate', updatePosition);
-  for (const event of ['play', 'pause', 'ended']) audio.addEventListener(event, updateButton);
-  updatePosition();
 }

@@ -1,5 +1,5 @@
 import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
-import { db, hash, transaction, session, activeOrder } from './store.mjs';
+import { db, hash, transaction, session, activeOrder, orderFor } from './store.mjs';
 
 const tenMinutes = 600_000;
 const month = 30 * 86_400_000;
@@ -9,13 +9,14 @@ const emailAddress = (value) => {
   return value.trim().toLowerCase();
 };
 
-function findAccount(email) {
-  const order = db
+async function findAccount(email) {
+  const order = await db
     .prepare(
       "SELECT session_id FROM orders WHERE email=? AND status='active' AND expires>? ORDER BY created DESC LIMIT 1",
     )
     .get(email, Date.now());
-  return order?.session_id;
+  return order?.session_id || (await db.prepare('SELECT recipient FROM referrals WHERE email=? AND claimed+1209600000>?')
+    .get(email, Date.now()))?.recipient;
 }
 
 export async function requestCode(value, sessionId) {
@@ -23,15 +24,15 @@ export async function requestCode(value, sessionId) {
   if (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM)
     throw Object.assign(Error('Sign-in is temporarily unavailable.'), { status: 503 });
   const now = Date.now();
-  const owner = findAccount(email);
+  const owner = await findAccount(email);
   if (!owner) return;
   const test = process.env.PODFORME_MOBILE_TEST === '1';
   if (test && owner !== sessionId) return;
-  const current = db.prepare('SELECT sent FROM login_codes WHERE email=?').get(email);
+  const current = await db.prepare('SELECT sent FROM login_codes WHERE email=?').get(email);
   if (current && current.sent > now - 60000 && !test) return;
   const code = String(randomInt(100000, 1000000));
   const codeHash = hash(email + ':' + code);
-  db.prepare(
+  await db.prepare(
     `INSERT OR REPLACE INTO login_codes(email,code_hash,expires,attempts,sent) VALUES(?,?,?,0,?)`,
   ).run(email, codeHash, now + tenMinutes, now);
   if (test) return code;
@@ -56,42 +57,44 @@ export async function requestCode(value, sessionId) {
     });
     if (!result.ok) throw Error();
   } catch {
-    db.prepare('DELETE FROM login_codes WHERE email=? AND code_hash=?').run(email, codeHash);
+    await db.prepare('DELETE FROM login_codes WHERE email=? AND code_hash=?').run(email, codeHash);
     throw Object.assign(Error('We couldn’t send your code. Please try again.'), { status: 503 });
   }
 }
 
-export function authenticate(value, code) {
+export async function authenticate(value, code) {
   const email = emailAddress(value);
-  const valid = transaction(() => {
-    const challenge = db.prepare('SELECT * FROM login_codes WHERE email=?').get(email);
+  const valid = await transaction(async () => {
+    const challenge = await db.prepare('SELECT * FROM login_codes WHERE email=?').get(email);
     if (!challenge || challenge.expires <= Date.now() || challenge.attempts >= 5) return;
-    db.prepare('UPDATE login_codes SET attempts=attempts+1 WHERE email=?').run(email);
+    await db.prepare('UPDATE login_codes SET attempts=attempts+1 WHERE email=?').run(email);
     const challengeHash = Buffer.from(challenge.code_hash, 'hex');
     if (!timingSafeEqual(challengeHash, Buffer.from(hash(email + ':' + code), 'hex'))) return;
-    const account = findAccount(email);
+    const account = await findAccount(email);
     if (!account) return;
-    db.prepare('DELETE FROM login_codes WHERE email=?').run(email);
+    await db.prepare('DELETE FROM login_codes WHERE email=?').run(email);
     const token = randomBytes(32).toString('hex');
-    db.prepare('INSERT INTO logins(token_hash,session_id,expires) VALUES(?,?,?)').run(
+    await db.prepare('INSERT INTO logins(token_hash,session_id,expires) VALUES(?,?,?)').run(
       hash(token),
       account,
       Date.now() + month,
     );
-    return { token, account: session(account) };
+    return { token, account: await session(account) };
   });
   if (!valid) throw Error('That code is invalid or expired. Check it or request a new one.');
   return valid;
 }
 
-export function authenticated(token) {
+export async function authenticated(token, includeCanceled = false) {
   if (!token) return;
-  const login = db
+  const login = await db
     .prepare('SELECT session_id FROM logins WHERE token_hash=? AND expires>?')
     .get(hash(token), Date.now());
-  if (login && activeOrder(login.session_id)) return session(login.session_id);
+  if (!login) return;
+  if (includeCanceled ? (await orderFor(login.session_id))?.subscription : await activeOrder(login.session_id))
+    return await session(login.session_id);
 }
 
-export function logout(token) {
-  if (token) db.prepare('DELETE FROM logins WHERE token_hash=?').run(hash(token));
+export async function logout(token) {
+  if (token) await db.prepare('DELETE FROM logins WHERE token_hash=?').run(hash(token));
 }

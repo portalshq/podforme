@@ -5,7 +5,6 @@ import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
-import { DatabaseSync } from 'node:sqlite';
 import Stripe from 'stripe';
 import { setTimeout as sleep } from 'node:timers/promises';
 test(
@@ -15,6 +14,12 @@ test(
     const dir = await mkdtemp(join(tmpdir(), 'podforme-test-')),
       port = 18400 + Math.floor(Math.random() * 1000),
       base = 'http://127.0.0.1:' + port;
+    const testUrl = process.env.TURSO_TEST_DATABASE_URL;
+    if (testUrl && !/^libsql:\/\/127\.0\.0\.1:\d+\?tls=0$/.test(testUrl))
+      throw Error('The integration test requires an empty, disposable local libSQL server.');
+    process.env.DATA_DIR = dir;
+    process.env.TURSO_DATABASE_URL = testUrl || '';
+    const { openDatabase } = await import('../src/database.mjs');
     const child = spawn(
       process.execPath,
       ['--experimental-test-module-mocks', '--import', './test/providers.mjs', 'src/server.mjs'],
@@ -30,7 +35,7 @@ test(
           RESEND_FROM: 'test@example.org',
           STRIPE_ACCOUNT_ID: 'acct_podforme',
           STRIPE_SECRET_KEY: 'sk_test_fixture',
-          STRIPE_PRICE_ID: 'price_podforme',
+          STRIPE_ANNUAL_PRICE_ID: 'price_podforme',
           STRIPE_WEBHOOK_SECRET: 'test',
         },
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -82,7 +87,7 @@ test(
       assert.equal(s.step, 'motivation');
       assert.deepEqual(s.editableSteps.slice(1, 4), ['motivation', 'topics', 'outcome']);
       assert.ok(s.editableSteps.includes('schedule'));
-      const p = {
+      let p = {
         ...s.profile,
         topics: ['artificial-intelligence', 'entrepreneurship'],
         goal: 'learn',
@@ -118,6 +123,43 @@ test(
       await j('/api/preview', { profile: { ...p, focusPrompt: 'too short' }, revision: s.revision }, 400);
       assert.equal((await j('/api/session')).locked, false);
       await j('/api/offer', {}, 400);
+      await j('/api/taste-test', { revision: s.revision }, 400);
+      s = await j('/api/profile', { profile: p, step: 'tasteTest', revision: s.revision });
+      const generateIdeas = () => j('/api/taste-test', { revision: s.revision });
+      const [{ conceptOptions }, concurrent] = await Promise.all([generateIdeas(), generateIdeas()]);
+      assert.equal(conceptOptions.length, 4);
+      assert.deepEqual(concurrent.conceptOptions, conceptOptions);
+      assert.deepEqual((await j('/api/session')).conceptOptions, conceptOptions);
+      const ids = conceptOptions.map(idea => idea.id);
+      for (const concepts of [[], ids, [ids[0], ids[0]], ['unknown']]) {
+        await j('/api/profile', { profile: { ...p, concepts }, step: 'email', revision: s.revision }, 400);
+      }
+      await j('/api/preview', { profile: p, revision: s.revision }, 400);
+      const selected = [conceptOptions[0], conceptOptions[2]];
+      s = await j('/api/profile', {
+        profile: { ...p, concepts: [ids[0], ids[2]], conceptGuide: [conceptOptions[1]] },
+        step: 'tasteTest', revision: s.revision,
+      });
+      assert.deepEqual(s.profile.conceptGuide, selected);
+      assert.deepEqual((await j('/api/session')).profile.conceptGuide, selected);
+      const oldRevision = s.revision;
+      s = await j('/api/profile', {
+        profile: { ...s.profile, style: 'story' }, step: 'tasteTest', revision: s.revision,
+      });
+      assert.deepEqual(s.profile.concepts, []);
+      assert.equal(s.profile.conceptGuide, undefined);
+      assert.equal(s.conceptOptions, undefined);
+      await j('/api/taste-test', { revision: oldRevision }, 409);
+      await j('/api/profile', { profile: { ...s.profile, concepts: [ids[0]] }, step: 'email', revision: s.revision }, 400);
+      s = await j('/api/profile', { profile: p, step: 'tasteTest', revision: s.revision });
+      const fresh = await generateIdeas();
+      assert.notEqual(fresh.conceptOptions[0].id, ids[0]);
+      s = await j('/api/profile', {
+        profile: { ...p, concepts: [fresh.conceptOptions[0].id, fresh.conceptOptions[2].id] },
+        step: 'tasteTest', revision: s.revision,
+      });
+      s = await j('/api/profile', { profile: s.profile, step: 'email', revision: s.revision });
+      p = s.profile;
       s = await j('/api/preview', { profile: p, revision: s.revision }, 202);
       assert.equal(s.locked, true);
       assert.equal(s.step, 'generate');
@@ -148,8 +190,13 @@ test(
       assert.ok(s.preview.duration > 30);
       assert.equal(s.preview.content.episodes.length, 5);
       assert.equal(s.preview.content.script, undefined);
+      const sources = [
+        { title: 'Source A', url: 'https://example.org/a' },
+        { title: 'Source B', url: 'https://example.org/b' },
+      ];
+      assert.deepEqual(s.preview.sources, sources);
       assert.equal(s.preview.content.name, 'The Working Draft');
-      assert.equal(await readFile(join(dir, 'calls'), 'utf8'), 'enhance\nresearch\nwrite\nvoice\n');
+      assert.equal(await readFile(join(dir, 'calls'), 'utf8'), 'taste\ntaste\nenhance\nresearch\nwrite\nvoice\n');
       assert.equal(s.preview.id, id);
       let audio = await req(s.preview.audio, undefined, { headers: { range: 'bytes=0-99' } });
       assert.equal(audio.status, 206);
@@ -163,7 +210,7 @@ test(
       s = await j('/api/offer', {});
       assert.equal(s.step, 'checkout');
       assert.equal(s.offer.available, true);
-      assert.equal(s.offer.price_cents, 999);
+      assert.equal(s.offer.price_cents, 12000);
       assert.equal((await j('/api/preview', {}, 202)).step, 'checkout');
       assert.equal((await j('/api/start', {})).step, 'checkout');
       await j('/api/checkout/confirm', { id: 'cs_test_invented' }, 400);
@@ -207,6 +254,7 @@ test(
       s = await j('/api/login/verify', login);
       assert.equal(s.step, 'activation');
       assert.equal(s.library.episodes.length, 1);
+      assert.deepEqual(s.library.show.sources, sources);
       await j('/api/login/verify', login, 400);
       for (let i = 0; i < 200; i++) {
         s = await j('/api/session');
@@ -215,6 +263,7 @@ test(
       }
       const ep = s.library.episodes[0];
       assert.equal(ep.status, 'ready', logs + ' ' + (await readFile(join(dir, 'calls'), 'utf8')));
+      assert.deepEqual(ep.sources, sources);
       assert.equal((await fetch(base + ep.audio)).status, 404);
       assert.equal((await req(ep.audio)).status, 200);
       await j('/api/progress', { id: ep.id, seconds: 32 });
@@ -224,15 +273,15 @@ test(
       assert.equal(saved.position, 32);
       assert.equal(saved.feedback, 'more');
       assert.equal(saved.saved, true);
-      const db = new DatabaseSync(join(dir, 'podforme.sqlite'));
+      const db = openDatabase();
       const update = { topics: ['history', 'music', 'film', 'books'], version: 0 };
       await j('/api/topics', update, 400);
       const addEpisode = db.prepare(
         `INSERT INTO episodes(id,session_id,day,created,status,content,duration)
          SELECT ?,session_id,?,created,'ready',content,duration FROM episodes WHERE id=?`,
       );
-      addEpisode.run('second', '2000-01-01', ep.id);
-      addEpisode.run('third', '2000-01-02', ep.id);
+      await addEpisode.run('second', '2000-01-01', ep.id);
+      await addEpisode.run('third', '2000-01-02', ep.id);
       for (const id of [ep.id, 'second', 'third']) {
         await j('/api/progress', { id, seconds: 3600 });
         await j('/api/progress', { id, seconds: 1 });
@@ -248,8 +297,8 @@ test(
       await j('/api/topics', update, 409);
       assert.deepEqual((await j('/api/session')).library.topics.ids, update.topics);
       // Run the next day's job through the real queue with the test providers.
-      addEpisode.run('next', '9999-01-01', ep.id);
-      db.prepare("UPDATE episodes SET status='failed',content='{}' WHERE id='next'").run();
+      await addEpisode.run('next', '9999-01-01', ep.id);
+      await db.prepare("UPDATE episodes SET status='failed',content='{}' WHERE id='next'").run();
       let following = (await j('/api/episodes/retry', {})).library.episodes[0];
       for (let i = 0; i < 100 && following.status === 'generating'; i++) {
         await sleep(200);
@@ -257,12 +306,12 @@ test(
       }
       assert.equal(following.status, 'ready');
       assert.deepEqual(following.topics, ['History']);
-      assert.equal(db.prepare('SELECT count(*) n FROM previews').get().n, 1);
+      assert.equal((await db.prepare('SELECT count(*) n FROM previews').get()).n, 1);
       assert.equal(
-        db.prepare("SELECT count(*) n FROM events WHERE name='custom.payment_succeeded'").get().n,
+        (await db.prepare("SELECT count(*) n FROM events WHERE name='custom.payment_succeeded'").get()).n,
         1,
       );
-      assert.equal(db.prepare("SELECT count(*) n FROM events WHERE name='custom.funnel_viewed'").get().n, 0);
+      assert.equal((await db.prepare("SELECT count(*) n FROM events WHERE name='custom.funnel_viewed'").get()).n, 0);
       await j('/api/consent', { enabled: true });
       await j('/api/event', {
         name: 'funnel_step_viewed',
@@ -271,32 +320,32 @@ test(
         raw: 'secret',
       });
       await j('/api/event', { name: 'media_started', media_id: 'personal-preview' });
-      const evt = db.prepare("SELECT properties FROM events WHERE name='custom.funnel_step_viewed'").get();
+      const evt = await db.prepare("SELECT properties FROM events WHERE name='custom.funnel_step_viewed'").get();
       assert.ok(evt);
       assert.ok(!evt.properties.includes('secret'));
-      const subscription = db.prepare("SELECT subscription FROM orders WHERE status='active'").get().subscription;
-      const scheduled = () => db.prepare('SELECT due_at FROM episode_schedule').get()?.due_at;
-      assert.ok(scheduled() > Date.now());
+      const subscription = (await db.prepare("SELECT subscription FROM orders WHERE status='active'").get()).subscription;
+      const scheduled = async () => (await db.prepare('SELECT due_at FROM episode_schedule').get())?.due_at;
+      assert.ok(await scheduled() > Date.now());
       await writeFile(join(dir, 'subscription-state'), 'past_due');
       await webhook('invoice.payment_failed', subscription);
-      assert.equal(scheduled(), undefined);
+      assert.equal(await scheduled(), undefined);
       assert.equal((await req(ep.audio)).status, 404);
       await writeFile(join(dir, 'subscription-state'), 'renewed');
       await webhook('invoice.paid', subscription);
       await webhook('invoice.paid', subscription);
-      assert.ok(scheduled() > Date.now());
+      assert.ok(await scheduled() > Date.now());
       assert.equal((await req(ep.audio)).status, 200);
-      assert.equal(db.prepare("SELECT count(*) n FROM events WHERE name='custom.subscription_renewed'").get().n, 1);
+      assert.equal((await db.prepare("SELECT count(*) n FROM events WHERE name='custom.subscription_renewed'").get()).n, 1);
       await writeFile(join(dir, 'subscription-state'), 'canceled');
       await webhook('customer.subscription.deleted', subscription);
-      assert.equal(scheduled(), undefined);
+      assert.equal(await scheduled(), undefined);
       assert.equal((await req(ep.audio)).status, 404);
       await j('/api/logout', {});
       await j('/api/topics', update, 401);
       assert.equal((await req(ep.audio)).status, 404);
       assert.equal((await j('/api/session')).library, null);
       await j('/api/delete', {});
-      db.close();
+      await db.close();
     } finally {
       child.kill();
       await exited;

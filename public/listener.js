@@ -1,4 +1,4 @@
-import { esc, showCard, episodeList, player } from './episodes.js';
+import { esc, showCard, episodeList, player, sourceList } from './episodes.js';
 import { TOPICS } from '/editorial.mjs';
 
 export function topicLabels(ids) {
@@ -16,7 +16,7 @@ export function listener(library, selected) {
   return `<main class="container listener">
     <div class="library-nav">
       <h1 class="heading">My show</h1>
-      <nav><button class="body link-button" data-act="billing">Subscription</button>
+      <nav>${subscription.gift ? '' : '<button class="body link-button" data-act="billing">Subscription</button>'}
         <button class="body link-button" data-act="logout">Sign out</button>
       </nav>
     </div>
@@ -42,7 +42,7 @@ export function listener(library, selected) {
                 .join('')}
             </div>`
               : `<h2 class="heading">Your first episode</h2>
-              ${player({ ...show.episodes[0], id: 'personal-preview', preview: true, audio: show.audio })}`
+              ${player({ ...show.episodes[0], id: 'personal-preview', preview: true, audio: show.audio, sources: show.sources })}`
           }
           <div class="body episode-update" role="status">
             ${
@@ -53,6 +53,9 @@ export function listener(library, selected) {
                   : ''
             }
           </div>
+          <div class="research-sources">
+            ${latest?.status === 'generating' ? sourceList(latest.sources, 'Research for your next episode') : ''}
+          </div>
         </div>
         ${library.topics ? `<section class="routine-card">
           <h2 class="heading">Your topics</h2>
@@ -61,9 +64,12 @@ export function listener(library, selected) {
           <p class="body topic-status" role="status"></p>
         </section>` : ''}
         <section class="routine-card">
-          <h2 class="heading">${subscription.cancelAt ? 'Subscription ends' : 'Next episode'}</h2>
+          <h2 class="heading">${subscription.gift ? 'Gift ends' : subscription.cancelAt ? 'Subscription ends' : 'Next episode'}</h2>
           <p class="body">${esc(subscription.cancelAt || nextDelivery)}</p>
-          <button class="body link-button" data-act="privacy">Privacy and data</button>
+          <div class="subscription-actions">
+            ${!subscription.gift && !subscription.cancelAt ? '<button class="body link-button" data-act="cancel-subscription">Cancel subscription</button>' : ''}
+            <button class="body link-button" data-act="privacy">Privacy and data</button>
+          </div>
         </section>
       </aside>
     </div>

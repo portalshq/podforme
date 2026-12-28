@@ -1,5 +1,6 @@
 import { DeleteObjectCommand, GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { S3AudioStorage } from '@portalshq/capability-audio';
+import { awsCredentialsProvider } from '@vercel/oidc-aws-credentials-provider';
 import { db, hash } from './store.mjs';
 
 const bucket = process.env.AUDIO_S3_BUCKET;
@@ -8,12 +9,16 @@ const region = process.env.AUDIO_S3_REGION || process.env.AWS_REGION || (endpoin
 export const s3Enabled = !!bucket;
 if (s3Enabled && !region) throw Error('Set AUDIO_S3_REGION for the audio bucket.');
 
-const client = s3Enabled ? new S3Client({ region, endpoint, forcePathStyle: !!endpoint }) : null;
+const roleArn = process.env.AWS_ROLE_ARN;
+const credentials = process.env.VERCEL && roleArn
+  ? awsCredentialsProvider({ roleArn, clientConfig: { region } })
+  : undefined;
+const client = s3Enabled ? new S3Client({ region, endpoint, forcePathStyle: !!endpoint, credentials }) : null;
 const storage = client ? new S3AudioStorage({ bucket, region, client }) : null;
 const lookup = db.prepare('SELECT * FROM audio_renditions WHERE id=? AND owner=?');
 
-export function recording(id, owner) {
-  const item = lookup.get(id, owner);
+export async function recording(id, owner) {
+  const item = await lookup.get(id, owner);
   if (item && (!client || item.bucket !== bucket))
     throw Object.assign(Error('Audio storage is unavailable.'), { status: 503 });
   return item;
@@ -23,7 +28,7 @@ export async function saveRecording(job, audio) {
   const key = 'podforme/private/' + hash(job.session_id).slice(0, 32) + '/' + job.id + '/audio.mp3';
   await storage.put({ key, audio });
   try {
-    db.prepare('INSERT INTO audio_renditions VALUES(?,?,?,?,?,?)')
+    await db.prepare('INSERT INTO audio_renditions VALUES(?,?,?,?,?,?)')
       .run(job.id, job.session_id, key, bucket, audio.byteLength, audio.sha256);
   } catch (error) {
     await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
@@ -45,8 +50,8 @@ export async function openRecording(item, start, end) {
 }
 
 export async function removeRecording(id, owner) {
-  const item = recording(id, owner);
+  const item = await recording(id, owner);
   if (!item) return;
   await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: item.object_key }));
-  db.prepare('DELETE FROM audio_renditions WHERE id=? AND owner=?').run(id, owner);
+  await db.prepare('DELETE FROM audio_renditions WHERE id=? AND owner=?').run(id, owner);
 }

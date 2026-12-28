@@ -4,12 +4,13 @@
   "buildCommand": "vite build",
   "functions": {
     "api/index.mjs": {
+      "includeFiles": "node_modules/@{ffmpeg,ffprobe}-installer/linux-x64/{ffmpeg,ffprobe}",
       "excludeFiles": "{data/**,data/.*,node_modules/vite/**,node_modules/rolldown/**,node_modules/@rolldown/**,node_modules/lightningcss/**,node_modules/lightningcss-*/**,node_modules/postcss/**,node_modules/picomatch/**,node_modules/tinyglobby/**,node_modules/fdir/**}"
     }
   },
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index?podformeRoute=$1" },
-    { "source": "/(start|privacy|sample|login|today|preview|offer|checkout/return|results|activation|checkout|thanks)", "destination": "/index.html" }
+    { "source": "/(start|privacy|sample|login|today|preview|offer|checkout/return|subscription/confirmation|results|activation|checkout|thanks)", "destination": "/index.html" }
   ],
   "headers": [
     { "source": "/(.*)", "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow" }] }

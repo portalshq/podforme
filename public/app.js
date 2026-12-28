@@ -1,6 +1,5 @@
 import {
   artwork,
-  bindOfferPreview,
   esc,
   episodeList,
   GOAL_REVIEWS,
@@ -10,15 +9,19 @@ import {
   SAMPLE_MATRIX,
   sampleSwitcher,
   showCard,
+  sourceList,
   switcherPreview,
+  switcherEpisode,
 } from './episodes.js';
 import { listener, topicLabels } from './listener.js';
+import { confirmationContent, confirmationReply } from './confirmation.js';
 import { icons } from './icons.js';
 import {
   FUNNEL_STEPS as funnel,
   PROGRESS_STEPS,
   PROMPT_MIN_LENGTH,
   PROMPT_MAX_LENGTH,
+  TASTE_SELECTION_LIMIT,
   DEFAULT_PROFILE,
   INITIAL_TOPIC_LIMIT,
   LIBRARY_TOPIC_LIMIT,
@@ -43,12 +46,13 @@ const routes = {
   results: '/offer',
   checkout: '/offer',
   activation: '/today',
+  confirmation: '/subscription/confirmation',
   login: '/login',
   privacy: '/privacy',
 };
 const topicsCatalog = TOPICS;
 
-const limits = { topics: INITIAL_TOPIC_LIMIT, frustrations: 4 };
+const limits = { topics: INITIAL_TOPIC_LIMIT, frustrations: 4, concepts: TASTE_SELECTION_LIMIT };
 const mediaMilestones = new Set();
 
 let state;
@@ -59,6 +63,7 @@ let saving = false;
 let saveTimer;
 let autoAdvanceTimer;
 let pendingSave = Promise.resolve();
+let navigationSaveVersion = 0;
 let pollTimer;
 let topicQuery = '';
 let topicDraft;
@@ -73,8 +78,6 @@ let switcherGoal = 'decide';
 let switcherStyle = 'clear';
 let stylePreFilled = false;
 let tasteTouched = new Set();
-let billingCycle = 'annual';
-let selectedAddons = { transcripts: false, weekend: false };
 
 const REGION_CURRENCIES = {
   GB: { currency: 'GBP', rate: 0.8 },
@@ -167,10 +170,12 @@ function button(label, action, cls = 'button', disabled = false) {
   return `<button type="button" class="body ${cls}" data-act="${action}" ${disabled ? 'disabled' : ''}>${label}</button>`;
 }
 
-function logo() {
-  return `<a class="heading logo" href="/" data-act="home" aria-label="PodForMe home">
-    <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>podforme.
-  </a>`;
+function logo(navigate = true) {
+  const mark = `<span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>PodForMe.`;
+  if (!navigate) {
+    return `<span class="heading logo">${mark}</span>`;
+  }
+  return `<a class="heading logo" href="/" data-act="home" aria-label="PodForMe home">${mark}</a>`;
 }
 
 function hasProgress() {
@@ -182,8 +187,8 @@ function header() {
     return `<header class="container header header-stripped">${logo()}</header>`;
   }
   return `<header class="container header">${logo()}<nav>
-    <a class="body link-button" data-act="privacy" href="/privacy">Privacy</a>
-    ${!state.library ? button('Sign in', 'login', 'link-button') : ''}
+    <!--<a class="body link-button" data-act="privacy" href="/privacy">Privacy</a>-->
+    ${!state.library ? button('Sign in', 'login', 'link-button small') : ''}
     ${state.library ? button('My show', 'home', 'button small') : button(hasProgress() ? 'Resume my show' : 'Create my show', 'start', 'button small')}
   </nav></header>`;
 }
@@ -212,20 +217,15 @@ function landing() {
           <div class="hero-actions">
             ${button(cta, 'start')}
             ${button('Hear a sample', 'sample', 'button secondary')}
-            <p class="body note">Free personalized preview · Flat transparent pricing · No card required</p>
+            <p class="body note">Free personalized preview · No card required</p>
           </div>
         </div>
       </section>
-      ${sampleSwitcher(switcherGoal, switcherStyle)}
       ${motivation()}
-      <section class="proof-grid" aria-label="PodForMe benefits">
-        <div><h2 class="heading">${icon('learn')}Learn what matters</h2><p class="body">Choose the subjects and skills you want to focus on this year.</p></div>
-        <div><h2 class="heading">${icon('fit')}Fit it to your day</h2><p class="body">Pick a length that fits your commute, walk or lunch break.</p></div>
-        <div><h2 class="heading">${icon('better')}Get better every day</h2><p class="body">Tell us what helped you learn and what you want to hear next.</p></div>
-      </section>
-      ${listenerClipsSection()}
+      ${sampleSwitcher(switcherGoal, switcherStyle)}
+      <!--${listenerClipsSection()}-->
       <section class="bottom-cta">
-        <div><h2 class="heading">Make 2027 extraordinary.</h2><p class="body">Choose what you want to learn, then hear a show designed around it.</p></div>
+        <div><h2 class="heading">Make 2027 a year of discovery.</h2><p class="body">Choose what you want to learn, then hear a show made for you.</p></div>
         ${button(cta, 'start')}
       </section>
     </main>${footer()}`;
@@ -245,7 +245,7 @@ function frame(content, bottom = '', intro = '') {
         <div class="funnel-bar">
           ${button('Back', 'back', 'back')}
           ${stepProgress()}
-          ${logo()}
+          ${logo(false)}
         </div>
         <div class="funnel-intro"></div>
       </header>
@@ -294,7 +294,10 @@ function choice(item, group) {
   return `<button type="button" class="choice" data-act="choose" data-group="${group}" data-value="${esc(value)}" aria-pressed="${selected}">
     <span class="choice-copy">
       ${group === 'topics' ? icon(item.id) : ''}
-      <span><span class="heading">${esc(item.label)}</span>
+      ${group === 'concepts' ? artwork(item.cover) : ''}
+      <span>
+        ${item.format ? `<span class="body concept-format">${esc(item.format)}</span>` : ''}
+        <span class="heading">${esc(item.label)}</span>
         ${item.desc ? `<span class="body">${esc(item.desc)}</span>` : ''}
       </span>
     </span>
@@ -317,7 +320,11 @@ function canContinue() {
     case 'schedule':
       return !!(profile.routine && profile.time);
     case 'frustrations':
-      return !!profile.frustrations.length && profile.focusPrompt.trim().length >= PROMPT_MIN_LENGTH;
+      return !!profile.frustrations.length;
+    case 'focusPrompt':
+      return profile.focusPrompt.trim().length >= PROMPT_MIN_LENGTH;
+    case 'tasteTest':
+      return !!state.conceptOptions && profile.concepts.length > 0 && profile.concepts.length <= TASTE_SELECTION_LIMIT;
     case 'email':
       return isValidEmail(profile.email);
     default:
@@ -329,14 +336,14 @@ function nextButton(label = 'Continue') {
   return button(label, 'next', 'button full', !canContinue());
 }
 
-function inlineContinue(label = 'Continue →') {
-  return `<div class="inline-continue">${button(label, 'next', 'button inline-pill', !canContinue())}</div>`;
+function inlineContinue(label = 'Continue →', cls = 'button') {
+  return `<div class="inline-continue">${button(label, 'next', cls, !canContinue())}</div>`;
 }
 
 function motivation() {
   return `<section id="motivation" aria-labelledby="motivation-heading">
     ${stepProgress()}
-    <h2 id="motivation-heading" class="heading" tabindex="-1">What would you like to accomplish in 2027?</h2>
+    <h2 id="motivation-heading" class="heading" tabindex="-1">What do you want to learn in 2027?</h2>
     <p class="body">Tap a goal to start building your daily show.</p>
     ${choices(GOALS, 'goal', 'goal-grid')}
     <div class="body live-error" role="alert"></div>
@@ -394,25 +401,39 @@ function syntheticShow() {
   };
 }
 
-function outcome() {
+function showSummary(show, { minimized = false } = {}) {
   const goal = GOALS.find((item) => item.id === profile.goal);
   const picks = selectedTopics();
-  const [first] = picks;
+  const cover = picks[0]?.category || show.cover;
+  return `<div class="primary-card show-card${minimized ? ' show-summary' : ''}">
+    <div class="show-identity">
+      ${artwork(cover)}
+      <div><h2 class="heading">${esc(show.name)}</h2>
+        <p class="body">${esc(picks.map((item) => item.label).join(' · '))}</p>
+        <p class="body meta">Daily · ${profile.duration} minutes · ${esc(formatClock(profile.time))} · ${esc(goal?.label || '')}</p>
+      </div>
+    </div>
+    ${minimized ? '' : episodeList({ cover, episodes: show.episodes }, 'Your first 3 episodes')}
+  </div>`;
+}
+
+function outcome() {
+  const goal = GOALS.find((item) => item.id === profile.goal);
   const show = syntheticShow();
   frame(
-    `<h1 class="heading">Here’s what your show could sound like.</h1>
-    <p class="body">Everything you want to know in one daily show—three episode ideas built to help you ${esc(goal.label.toLowerCase())}.</p>
-    <div class="primary-card show-card">
-      <div class="show-identity">
-        ${artwork(first.category)}
-        <div><h2 class="heading">${esc(show.name)}</h2>
-          <p class="body">${esc(picks.map((item) => item.label).join(' · '))}</p>
-          <p class="body meta">Daily · ${profile.duration} minutes · ${esc(goal.label)}</p>
+    `
+    <h1 class="heading">Here’s what your show will be like.</h1>
+    <p class="body">Three starting episodes to help you ${esc(goal.label.toLowerCase())}.</p>
+      <section class="proof-grid" aria-label="PodForMe benefits">
+        <div><h2 class="heading">${icon('learn')}Made around you
+</h2><p class="body">Choose the things you actually care about.</p></div>
+        <div><h2 class="heading">${icon('fit')}Fits your day</h2><p class="body">5–20 minute formats designed for your routine.</p></div>
+        <div><h2 class="heading">${icon('better')}Get better every day</h2>
+        <p class="body">Listen, give feedback and shape tomorrow’s programming.</p>
         </div>
-      </div>
-      ${episodeList({ cover: first.category, episodes: show.episodes }, 'Your first 3 episodes')}
-    </div>
-    <p class="body follow-up">Next, choose how you want it delivered—pacing, depth, and voice style.</p>`,
+      </section>
+    ${showSummary(show)}
+    <p class="body follow-up">Next, choose your pacing, depth, and voice style.</p>`,
     nextButton('Choose my show style'),
   );
 }
@@ -439,7 +460,6 @@ function topicPicker(showInlineCta = false) {
         <span class="search-icon" aria-hidden="true"></span>
         <input class="body" type="search" id="topic-search" value="${esc(topicQuery)}" placeholder="Search 50+ topics" aria-label="Search 50+ topics">
       </label>
-      ${showInlineCta ? inlineContinue('Preview my show →') : ''}
     </div>
     ${choices(options, 'topics', 'topic-grid')}
     <p class="body no-results" role="status" hidden>Try a different search or clear the search to see all topics.</p>`;
@@ -456,13 +476,16 @@ function topics() {
           <p class="body">${esc(description)}</p>
         </div>`).join('')}
     </section>
-    ${topicPicker()}`,
-    `${nextButton('Preview my show')}`,
+    ${topicPicker(true)}`,
+    `${nextButton('Continue')}`,
     `
       <h1 class="heading">${goal?.label || 'What gets you curious?'}</h1>
-      <p class="body">Choose up to three topics you’d like to hear about.
-        <span class="topic-count" role="status">${profile.topics.length} of ${limits.topics} selected</span>
-      </p>
+      <div class="topic-bar">
+        <p class="body">Choose up to three topics you’d like to hear about.
+          <span class="topic-count" role="status">${profile.topics.length} of ${limits.topics} selected</span>
+        </p>
+        ${inlineContinue('Continue →', 'button full small')}
+      </div>
     `
   );
   if (profile.topics.length > INITIAL_TOPIC_LIMIT) showError('Keep up to three topics to continue.');
@@ -490,12 +513,13 @@ function taste() {
   tasteTouched = new Set();
   const groups = [
     ['Depth', DEPTHS, 'depth', ''],
-    ['Presentation style', STYLES, 'style', stylePreFilled ? 'Pre-selected from your sample' : ''],
-    ['Practical application', PRACTICALITY, 'practical', ''],
+    ['Presentation style', STYLES, 'style', ''],
+    ['Takeaway focus', PRACTICALITY, 'practical', ''],
   ];
   frame(
-    `<h1 class="heading">How should your show feel?</h1>
-    <p class="body">Pick your depth, voice style, and takeaway focus. Completes automatically when you finish the third group.</p>
+    `${showSummary(syntheticShow(), { minimized: true })}
+    <h1 class="heading">What makes a great show for you?</h1>
+    <p class="body">Pick your depth, style, and takeaway focus. </p>
     ${groups
       .map(
         ([label, items, group, badge]) => `<section class="taste-section" data-taste-group="${group}">
@@ -507,7 +531,19 @@ function taste() {
     </section>`,
       )
       .join('')}`,
-    nextButton('Set my listening routine'),
+    // nextButton('Set my listening routine'),
+    nextButton('Continue'),
+  );
+}
+
+function frustrations() {
+  frame(
+    `<h1 class="heading">What makes learning harder right now?</h1>
+    <p class="body">Choose up to four friction points.</p>
+    ${choices(FRUSTRATIONS, 'frustrations', 'stack-options frustration-grid')}
+    <!--<p class="body follow-up">Next, tell us one real question on your mind this month.</p>-->
+    `,
+    nextButton('Continue'),
   );
 }
 
@@ -523,23 +559,22 @@ function schedule() {
     </section>
     <section class="taste-section">
       <h2 class="heading">Listening routine</h2>
-      ${choices(ROUTINES, 'routine', 'option-grid')}
+      ${choices(ROUTINES, 'routine', 'option-grid routine-grid')}
     </section>
     <div class="field"><label class="body" for="time">Preferred delivery time</label>
       <input class="body" id="time" type="time" required value="${esc(profile.time)}">
       <span class="body meta" id="routine-description">${esc(routine?.desc || 'We’ll have your episode waiting before this time.')}</span>
     </div>`,
-    nextButton('Add my focus prompt'),
+    nextButton('Continue'),
   );
 }
 
-function frustrations() {
+function focusPrompt() {
   const count = profile.focusPrompt.trim().length;
   const remaining = Math.max(0, PROMPT_MIN_LENGTH - count);
   frame(
-    `<h1 class="heading">What makes learning harder right now?</h1>
-    <p class="body">Choose up to four friction points, then tell us one real question on your mind this month.</p>
-    ${choices(FRUSTRATIONS, 'frustrations', 'stack-options frustration-grid')}
+    `<h1 class="heading">What’s one decision, skill, or problem on your mind this month?</h1>
+    <p class="body">Tell us one real question on your mind this month.</p>
     <section class="prompt-card primary-card">
       <div class="field">
         <label class="body" for="listener-name">Your first name or show title <span class="meta">(optional)</span></label>
@@ -552,37 +587,89 @@ function frustrations() {
           <span id="prompt-counter" class="${remaining === 0 ? 'counter-ready' : ''}">${
             remaining === 0 ? `${count} characters · Ready ✓` : `${count} / ${PROMPT_MIN_LENGTH} min characters (${remaining} more)`
           }</span>
-          <span>Echoed directly into Episode 1</span>
         </div>
       </div>
-      ${inlineContinue('Continue to delivery →')}
-    </section>`,
-    nextButton('Continue to delivery'),
+    </section>
+    `,
+    nextButton('Test my preferences'),
   );
 }
+
+function showConcepts() {
+  const ideas = state.conceptOptions.map(idea => ({
+    ...idea, label: idea.title, desc: idea.description,
+  }));
+  app.querySelector('.concept-grid').innerHTML = ideas.map(idea => choice(idea, 'concepts')).join('');
+  app.querySelector('.concept-count').textContent = `${profile.concepts.length} of ${TASTE_SELECTION_LIMIT} selected`;
+  updateContinue();
+}
+
+async function loadConcepts() {
+  const grid = app.querySelector('.concept-grid');
+  const status = app.querySelector('.concept-count');
+  const actions = app.querySelector('.actions');
+  showError('');
+  status.innerHTML = '<span data-status="working"><span class="marker" aria-hidden="true"></span>Creating four episode ideas for you…</span>';
+  actions.innerHTML = nextButton();
+  try {
+    const result = await api('/api/taste-test', { revision: state.revision });
+    if (!grid.isConnected) return;
+    state.conceptOptions = result.conceptOptions;
+    showConcepts();
+  } catch (problem) {
+    if (!grid.isConnected) return;
+    if (problem.state) return handleError(problem);
+    status.textContent = '';
+    showError(problem.message);
+    actions.innerHTML = button('Try again', 'retry-taste', 'button full');
+  }
+}
+
+function tasteTest() {
+  frame(
+    `<h1 class="heading">Which episode would you actually listen to?</h1>
+    <p class="body">Choose one to three concepts. PodForMe learns what sounds interesting to you.</p>
+    <p class="body meta concept-count" role="status"></p>
+    <div class="stack-options concept-grid" role="group" aria-label="Episode ideas"></div>`,
+    nextButton(),
+  );
+  if (state.conceptOptions) showConcepts();
+  else void loadConcepts();
+}
+
+let followups = false;
 
 function emailStep() {
   const showName = resolvedShowName();
   const hasEmail = isValidEmail(profile.email);
   frame(
     `<h1 class="heading">Where should we send ${esc(showName)}?</h1>
-    <p class="body">Enter your email so we can build Episode 1 around your prompt and send your private listening link.</p>
+    <p class="body">Make sure your email is correct to receive Episode 1 of your show.</p>
     <div class="primary-card echo-card">
-      <p class="body meta">Building Episode 1 for <strong>${esc(showName)}</strong></p>
-      <p class="body echo-quote">“${esc(profile.focusPrompt)}”</p>
+      <p class="body"><strong>${esc(showName)}</strong></p>
+      <details class="delivery-accordion" ${'open'}>
+        <summary class="body">
+          <p class="summary-preview body echo-quote">“${esc(profile.focusPrompt)}”</p>
+        </summary>
+      </details>
     </div>
     <section class="primary-card email-card">
       <div class="field">
-        <label class="body" for="lead-email">Email address</label>
+        <label class="body" for="lead-email">Enter Your Email Address</label>
         <input class="body" id="lead-email" type="email" autocomplete="email" maxlength="254" required value="${esc(profile.email)}" placeholder="you@email.com">
-        <p class="body meta email-reassurance" id="email-reassurance">${
+        <p class="body meta email-reassurance" id="email-reassurance">
+        ${
           hasEmail
             ? `Episode 1 will be sent to <strong>${esc(profile.email.trim())}</strong>`
             : 'Episode 1 will be sent to your inbox as soon as your show is ready.'
         }</p>
       </div>
-      <details class="delivery-accordion" ${profile.alertPhone ? 'open' : ''}>
-        <summary class="body">Text or WhatsApp alert (Optional) — Get your daily link faster</summary>
+      ${state.followups ? `<label class="body consent">
+        <input type="checkbox" id="followups" ${followups ? 'checked' : ''}>
+        <span>Email me reminders, listening tips, and offers. I can opt out anytime.</span>
+      </label>` : ''}
+      <details class="delivery-accordion" ${'open'}>
+        <summary class="body">Get your daily link delivered faster via text</summary>
         <div class="accordion-body">
           <div class="channel-row" role="group" aria-label="Alert channel">
             <button type="button" class="body style-pill" data-act="alert-channel" data-value="sms" aria-pressed="${profile.alertChannel !== 'whatsapp'}">Text (SMS)</button>
@@ -594,7 +681,6 @@ function emailStep() {
           </div>
         </div>
       </details>
-      ${inlineContinue('Build my daily show →')}
     </section>`,
     nextButton('Build my daily show'),
   );
@@ -631,6 +717,7 @@ function generate() {
     <div class="primary-card generation-list body" role="status">
       ${stages.map((label) => `<div><span class="marker" aria-hidden="true"></span><span>${esc(label)}</span></div>`).join('')}
     </div>
+    <div class="research-sources">${sourceList(state.preview?.sources, 'Research sources')}</div>
   </div>`);
   updateGeneration();
 }
@@ -670,6 +757,7 @@ function previewEpisode() {
       id: 'personal-preview',
       preview: true,
       audio: state.preview.audio,
+      sources: state.preview.sources,
     };
   }
   const fallback = syntheticShow();
@@ -681,46 +769,23 @@ function previewEpisode() {
   };
 }
 
+let checkoutBilling = 'annual';
+
 function pricingBreakdown() {
-  const annualBase = state.offer?.annual_cents ?? 12000;
-  const annualCompare = state.offer?.annual_compare_cents ?? 18000;
-  const monthlyBase = state.offer?.monthly_cents ?? 1500;
-  const addonsConfig = state.offer?.addons ?? {
-    transcripts: { annual_cents: 3600, annual_compare_cents: 4800, monthly_cents: 400 },
-    weekend: { annual_cents: 4800, annual_compare_cents: 6000, monthly_cents: 500 },
-  };
-  const isAnnual = billingCycle === 'annual';
-  const baseCents = isAnnual ? annualBase : monthlyBase;
-  const transcriptsCents = selectedAddons.transcripts
-    ? isAnnual
-      ? addonsConfig.transcripts.annual_cents
-      : addonsConfig.transcripts.monthly_cents
-    : 0;
-  const weekendCents = selectedAddons.weekend
-    ? isAnnual
-      ? addonsConfig.weekend.annual_cents
-      : addonsConfig.weekend.monthly_cents
-    : 0;
-  const totalCents = baseCents + transcriptsCents + weekendCents;
-  const suffix = isAnnual ? '/yr' : '/mo';
-  return {
-    isAnnual,
-    annualBase,
-    annualCompare,
-    annualSavings: annualCompare - annualBase,
-    annualMonthlyEquiv: Math.round(annualBase / 12),
-    monthlyBase,
-    addonsConfig,
-    baseCents,
-    transcriptsCents,
-    weekendCents,
-    totalCents,
-    suffix,
-  };
+  const monthly = checkoutBilling === 'monthly';
+  return { monthly, totalCents: monthly ? state.offer.monthly_cents : state.offer.annual_cents, suffix: monthly ? '/mo' : '/yr' };
 }
 
 function checkout() {
   const show = state.preview?.content || syntheticShow();
+  if (state.gift) {
+    frame(`<h1 class="heading">Your 14-day gift</h1>
+      <p class="body">Listen to ${esc(show.name)} free for 14 days. No card or automatic renewal.</p>
+      ${offerPreview(show.cover, previewEpisode())}
+      <p class="body" role="status" id="gift-status"></p>`,
+      button('Email my activation link', 'gift', 'button full'));
+    return;
+  }
   const goal = GOALS.find((item) => item.id === profile.goal) || GOALS[4];
   const routine = ROUTINES.find((item) => item.id === profile.routine) || ROUTINES[0];
   const depthLabel = DEPTHS.find((item) => item.id === profile.depth)?.label || 'Balanced explanation';
@@ -737,22 +802,27 @@ function checkout() {
   frame(
     `<div class="activation-cart">
       <header class="cart-header">
-        <h1 class="heading">Your daily show is built.</h1>
-        <p class="body">One step left to unlock <strong>${esc(show.name)}</strong>—tuned for ${esc(goal.label.toLowerCase())}, ${profile.duration} minutes each ${esc(routine.label.toLowerCase())} at ${esc(deliveryTime)}.</p>
+        <h1 class="heading">Your personalized show is ready.</h1>
+        <p class="body">${esc(goal.label)}, ${profile.duration} minutes each ${esc(routine.label.toLowerCase())} at ${esc(deliveryTime)}.</p>
       </header>
 
-      <section class="primary-card cart-preview-card" aria-label="Episode 1 preview">
+      <section class="primary-card echo-card cart-preview-card" aria-label="Episode 1 preview">
         <div class="cart-preview-head">
           <p class="body meta">Your Daily Show: <strong>${esc(show.name)}</strong> — Ep 1 ready</p>
-          ${profile.focusPrompt ? `<p class="body echo-quote">“${esc(profile.focusPrompt)}”</p>` : ''}
+          ${profile.focusPrompt ? `
+            <details class="delivery-accordion">
+              <summary class="body">
+                <p class="summary-preview body echo-quote">“${esc(profile.focusPrompt)}”</p>
+              </summary>
+            </details>` : ''}
         </div>
         ${offerPreview(show.cover, ep1)}
       </section>
 
-      <details class="primary-card summary-accordion">
+      <details class="primary-card summary-accordion" open>
         <summary class="summary-row">
           <span class="heading">${esc(show.name)} · Daily ${profile.duration}-min show</span>
-          <span class="body summary-price">${p.isAnnual ? `${formatMoney(p.annualMonthlyEquiv)}/mo (billed annually)` : `${formatMoney(p.monthlyBase)}/mo (billed monthly)`}</span>
+          <span class="body summary-price">${formatMoney(p.totalCents)}${p.suffix}</span>
         </summary>
         <dl class="summary-details body">
           <div><dt>Goal</dt><dd>${esc(goal.label)}</dd></div>
@@ -760,14 +830,7 @@ function checkout() {
           ${profile.focusPrompt ? `<div><dt>Your focus</dt><dd>“${esc(profile.focusPrompt)}”</dd></div>` : ''}
           <div><dt>Style</dt><dd>${esc(depthLabel)} · ${esc(styleLabel)} · ${esc(practicalLabel)}</dd></div>
           <div><dt>Schedule</dt><dd>${profile.duration} minutes · ${esc(routine.label)} · ${esc(deliveryTime)}</dd></div>
-          <div><dt>Base plan (${p.isAnnual ? 'Annual' : 'Monthly'})</dt><dd>${
-            p.isAnnual
-              ? `<s>${formatMoney(p.annualCompare)}/yr</s> ${formatMoney(p.annualBase)}/yr (Save ${formatMoney(p.annualSavings)})`
-              : `${formatMoney(p.monthlyBase)}/mo`
-          }</dd></div>
-          <div><dt>Topic &amp; tone recalibrations</dt><dd class="free-label">FREE</dd></div>
-          ${selectedAddons.transcripts ? `<div><dt>Action Notes &amp; Transcripts</dt><dd>+${formatMoney(p.transcriptsCents)}${p.suffix}</dd></div>` : ''}
-          ${selectedAddons.weekend ? `<div><dt>Weekend Deep-Dive Edition</dt><dd>+${formatMoney(p.weekendCents)}${p.suffix}</dd></div>` : ''}
+          <div><dt>${p.monthly ? 'Monthly' : 'Annual'} plan</dt><dd>${formatMoney(p.totalCents)}${p.suffix}</dd></div>
           <div class="summary-total"><dt>Due today</dt><dd>${formatMoney(p.totalCents)}</dd></div>
         </dl>
       </details>
@@ -778,94 +841,18 @@ function checkout() {
         </span>
         <div>
           <h2 class="heading">14-day full refund. Cancel in one click.</h2>
-          <p class="body">Listen for two weeks. If your daily show doesn’t earn a spot in your morning, email us or click cancel in settings for a full refund—no calls, no hoops.</p>
+          <p class="body">Listen for two weeks. If your daily show doesn’t earn a spot in your day, email us or click cancel in settings for a full refund—no calls, no hoops.</p>
         </div>
       </section>
 
-      <section class="cart-section" aria-labelledby="billing-heading">
-        <p class="body section-label" id="billing-heading">CHOOSE YOUR BILLING</p>
-        <p class="body meta">Flat pricing for every listener. Your price never increases based on your topics, goals, or prompt length.</p>
+      <section class="cart-section" aria-label="Billing frequency">
         <div class="plan-grid">
-          <button type="button" class="plan-card" data-act="select-plan" data-value="annual" aria-pressed="${p.isAnnual}">
-            <div class="pill-row">
-              <span class="body pill pill-accent">BEST VALUE</span>
-              <span class="body pill pill-green">Save ${formatMoney(p.annualSavings)}/yr</span>
-            </div>
-            <div class="plan-price heading">${formatMoney(p.annualMonthlyEquiv)} <span class="body">/ month</span></div>
-            <p class="body meta">Billed ${formatMoney(p.annualBase)} once per year (<s>${formatMoney(p.annualCompare)}</s>)</p>
-            <p class="body plan-desc">Full access to your daily show + private RSS feed for Apple Podcasts &amp; Spotify.</p>
+          <button type="button" class="plan-card" data-act="checkout-plan" data-value="annual" aria-pressed="${!p.monthly}">
+            <strong>Annual</strong><span class="body">$120/year · $10/month equivalent</span>
           </button>
-          <button type="button" class="plan-card" data-act="select-plan" data-value="monthly" aria-pressed="${!p.isAnnual}">
-            <div class="pill-row">
-              <span class="body pill pill-muted">FLEXIBLE</span>
-            </div>
-            <div class="plan-price heading">${formatMoney(p.monthlyBase)} <span class="body">/ month</span></div>
-            <p class="body meta">Billed monthly · Switch or cancel anytime</p>
-            <p class="body plan-desc">Same show, same personalization. Pay month by month while you test the habit.</p>
+          <button type="button" class="plan-card" data-act="checkout-plan" data-value="monthly" aria-pressed="${p.monthly}" ${state.offer.monthly_available ? '' : 'disabled'}>
+            <strong>Monthly</strong><span class="body">$15/month</span>
           </button>
-        </div>
-      </section>
-
-      <section class="cart-section" aria-labelledby="addons-heading">
-        <p class="body section-label" id="addons-heading">OPTIONAL ADD-ONS</p>
-        <p class="body meta">Everything you need is included above. Add only what fits how you learn.</p>
-        <div class="addon-stack">
-          <button type="button" class="addon-card" data-act="toggle-addon" data-value="transcripts" aria-pressed="${selectedAddons.transcripts}">
-            <span class="addon-check" aria-hidden="true">${selectedAddons.transcripts ? '✓' : ''}</span>
-            <div class="addon-copy">
-              <div class="addon-top">
-                <div class="pill-row">
-                  <span class="body pill pill-accent">MOST POPULAR</span>
-                  ${p.isAnnual ? `<span class="body pill pill-green">Save ${formatMoney(p.addonsConfig.transcripts.annual_compare_cents - p.addonsConfig.transcripts.annual_cents)}/yr</span>` : ''}
-                </div>
-                <span class="body addon-price">${
-                  p.isAnnual
-                    ? `<s>${formatMoney(p.addonsConfig.transcripts.annual_compare_cents)}/yr</s> +${formatMoney(p.addonsConfig.transcripts.annual_cents)}/yr`
-                    : `+${formatMoney(p.addonsConfig.transcripts.monthly_cents)}/mo`
-                }</span>
-              </div>
-              <h3 class="heading">Written Briefs &amp; Key Takeaways</h3>
-              <ul class="body addon-bullets">
-                <li>Full searchable transcript synced to every episode</li>
-                <li>3-bullet daily summary card sent with your morning link</li>
-                <li>One-tap export of quotes and mental models to your notes</li>
-              </ul>
-            </div>
-          </button>
-
-          <button type="button" class="addon-card" data-act="toggle-addon" data-value="weekend" aria-pressed="${selectedAddons.weekend}">
-            <span class="addon-check" aria-hidden="true">${selectedAddons.weekend ? '✓' : ''}</span>
-            <div class="addon-copy">
-              <div class="addon-top">
-                <div class="pill-row">
-                  <span class="body pill pill-muted">EXTENDED LISTENING</span>
-                </div>
-                <span class="body addon-price">${
-                  p.isAnnual
-                    ? `<s>${formatMoney(p.addonsConfig.weekend.annual_compare_cents)}/yr</s> +${formatMoney(p.addonsConfig.weekend.annual_cents)}/yr`
-                    : `+${formatMoney(p.addonsConfig.weekend.monthly_cents)}/mo`
-                }</span>
-              </div>
-              <h3 class="heading">One 25-Minute Saturday Deep Dive</h3>
-              <p class="body meta">Go past the daily ${profile.duration}-minute format with a long-form synthesis connecting your week’s topics.</p>
-            </div>
-          </button>
-
-          <div class="addon-card addon-included" role="status">
-            <span class="addon-check included-check" aria-hidden="true">✓</span>
-            <div class="addon-copy">
-              <div class="addon-top">
-                <div class="pill-row">
-                  <span class="body pill pill-green">∞ INCLUDED</span>
-                  <span class="body pill pill-green">FREE</span>
-                </div>
-                <span class="body addon-price free-label">FREE</span>
-              </div>
-              <h3 class="heading">Unlimited Show Recalibrations</h3>
-              <p class="body meta">Swap goals, adjust pacing, or shift depth anytime as your priorities change.</p>
-              <p class="body free-microcopy">Included free on every plan</p>
-            </div>
-          </div>
         </div>
       </section>
 
@@ -877,25 +864,15 @@ function checkout() {
 
       <section class="primary-card final-summary" aria-label="Order summary">
         <dl class="summary-details body">
-          <div>
-            <dt>Show plan (${p.isAnnual ? 'Annual' : 'Monthly'})</dt>
-            <dd>${
-              p.isAnnual
-                ? `<s>${formatMoney(p.annualCompare)}/yr</s> ${formatMoney(p.annualBase)}/yr (Save ${formatMoney(p.annualSavings)})`
-                : `${formatMoney(p.monthlyBase)}/mo`
-            }</dd>
-          </div>
-          <div><dt>+ Unlimited recalibrations</dt><dd class="free-label">FREE</dd></div>
-          ${selectedAddons.transcripts ? `<div><dt>+ Written Briefs &amp; Key Takeaways</dt><dd>+${formatMoney(p.transcriptsCents)}${p.suffix}</dd></div>` : ''}
-          ${selectedAddons.weekend ? `<div><dt>+ Saturday 25-Min Deep Dive</dt><dd>+${formatMoney(p.weekendCents)}${p.suffix}</dd></div>` : ''}
+          <div><dt>${p.monthly ? 'Monthly' : 'Annual'} show</dt><dd>${formatMoney(p.totalCents)}${p.suffix}</dd></div>
           <div class="summary-total">
             <dt>Total due today</dt>
-            <dd>${formatMoney(p.totalCents)} <span class="meta">(${p.isAnnual ? 'renews in 12 months' : 'renews monthly'} · cancel anytime)</span></dd>
+            <dd>${formatMoney(p.totalCents)} <span class="meta">(${p.monthly ? 'renews monthly' : 'renews in 12 months'} · cancel anytime)</span></dd>
           </div>
         </dl>
         <p class="body delivery-row">
           <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>
-          <span>Episode 1 link and private RSS arrive at <strong>${esc(deliveryEmail)}</strong> right after checkout.</span>
+          <span>Episode 1 link and private RSS arrive at <strong>${esc(deliveryEmail)}</strong> when your first episode is ready.</span>
         </p>
       </section>
     </div>`,
@@ -909,7 +886,7 @@ function testCheckout() {
   frame(`<h1 class="heading">Test checkout</h1>
     <section class="primary-card checkout-card">
       <h2 class="heading">${esc(resolvedShowName())}</h2>
-      <p class="body">${formatMoney(p.totalCents)}${p.suffix} (${p.isAnnual ? 'Annual' : 'Monthly'})</p>
+      <p class="body">${formatMoney(p.totalCents)}${p.suffix} (Annual)</p>
       <p class="body">Simulate a successful subscription. No card or payment is required.</p>
       ${button('Complete test checkout', 'confirm-test', 'button full')}
       ${button('Return to offer', 'cancel-test', 'link-button')}
@@ -954,6 +931,56 @@ function activation() {
     app.querySelector('[data-act="billing"]').textContent = 'Test subscription';
   }
   pollTimer = setTimeout(refreshLibrary, state.library.episodes[0]?.status === 'generating' ? 3000 : 60000);
+}
+
+function confirmation() {
+  app.innerHTML = `${header()}${confirmationContent(state.cancellation)}${footer()}`;
+}
+
+function updateCancellationReply() {
+  app.querySelector('[data-cancellation-reply]').innerHTML = confirmationReply(state.cancellation);
+  app.querySelectorAll('[data-act="cancellation-reason"]').forEach((chip) => {
+    chip.setAttribute('aria-pressed', String(chip.dataset.value === state.cancellation.reasonCode));
+  });
+}
+
+async function selectCancellationReason(element) {
+  saving = true;
+  const reasons = element.closest('.cancellation-reasons');
+  reasons.setAttribute('aria-busy', 'true');
+  showError('');
+  try {
+    const saved = await api('/api/cancellation/feedback', { reason_code: element.dataset.value });
+    state.cancellation.reasonCode = saved.reason_code;
+    state.cancellation.note = saved.note;
+    updateCancellationReply();
+  } catch (problem) {
+    showError(problem.message);
+  } finally {
+    saving = false;
+    reasons.removeAttribute('aria-busy');
+  }
+}
+
+async function sendCancellationNote(form) {
+  const input = form.elements.note;
+  const submit = form.querySelector('button[type="submit"]');
+  if (!input.value.trim()) return input.focus();
+  saving = true;
+  submit.disabled = true;
+  showError('');
+  try {
+    const saved = await api('/api/cancellation/feedback', { note: input.value });
+    state.cancellation.note = saved.note;
+    input.value = saved.note ?? '';
+    input.readOnly = true;
+    submit.textContent = 'Sent';
+  } catch (problem) {
+    showError(problem.message);
+  } finally {
+    saving = false;
+    submit.disabled = !input.readOnly;
+  }
 }
 
 function editTopics() {
@@ -1028,7 +1055,12 @@ async function refreshLibrary() {
         return;
       }
       navigate('activation', true);
-    } else pollTimer = setTimeout(refreshLibrary, current?.status === 'generating' ? 3000 : 60000);
+    } else {
+      if (current?.status === 'generating') {
+        refreshSources(previous.sources, current.sources, 'Research for your next episode');
+      }
+      pollTimer = setTimeout(refreshLibrary, current?.status === 'generating' ? 3000 : 60000);
+    }
   } catch {
     if (screen === 'activation') pollTimer = setTimeout(refreshLibrary, 5000);
   }
@@ -1057,11 +1089,14 @@ const pages = {
   taste,
   schedule,
   frustrations,
+  focusPrompt,
+  tasteTest,
   email: emailStep,
   generate,
   results: checkout,
   checkout,
   activation,
+  confirmation,
   privacy,
 };
 
@@ -1090,7 +1125,6 @@ function navigate(next, replace = false) {
   screen = next;
   opened = Date.now();
   pages[next]();
-  wireMedia();
   if (funnel.includes(next)) updateProgress();
   if (showSample) app.querySelector('#sample')?.scrollIntoView();
   else if (focusGoals) showGoals();
@@ -1109,6 +1143,7 @@ function navigate(next, replace = false) {
 
 function resume() {
   if (location.pathname === '/privacy') return 'privacy';
+  if (location.pathname === '/subscription/confirmation') return 'confirmation';
   if (state.library) return 'activation';
   if (location.pathname === '/login') return 'login';
   if (state.locked) return state.step === 'results' ? 'checkout' : state.step;
@@ -1117,10 +1152,19 @@ function resume() {
   return state.step === 'results' ? 'checkout' : state.step;
 }
 
+function refreshSources(previous, sources, label) {
+  if (JSON.stringify(previous) === JSON.stringify(sources)) return;
+  const container = app.querySelector('.research-sources');
+  const expanded = container.querySelector('details')?.open;
+  container.innerHTML = sourceList(sources, label);
+  if (expanded && sources?.length) container.querySelector('details').open = true;
+}
+
 async function refreshPreview() {
   try {
     const next = await api('/api/session');
     if (screen !== 'generate') return;
+    refreshSources(state.preview?.sources, next.preview?.sources, 'Research sources');
     apply(next);
     if (next.preview?.status === 'failed' || !next.preview) return navigate(state.step, true);
     showError('');
@@ -1130,74 +1174,6 @@ async function refreshPreview() {
     showError('Connection interrupted. Checking again shortly…');
     pollTimer = setTimeout(refreshPreview, 3000);
   }
-}
-
-function wireMedia() {
-  app.querySelectorAll('.tracked-audio').forEach((audio) => {
-    if (audio.closest('.offer-preview')) bindOfferPreview(audio);
-    const mediaId = audio.dataset.mediaId;
-    const media = { media_id: mediaId };
-    const episode = state.library?.episodes.find((item) => item.id === mediaId);
-    if (episode) {
-      const progress = () => {
-        if (audio.currentTime > 0)
-          void api('/api/progress', { id: mediaId, seconds: audio.currentTime }).then(({ finished }) => {
-            if (finished && screen === 'activation' && !state.library.topics?.canEdit) {
-              clearTimeout(pollTimer);
-              void refreshLibrary();
-            }
-          }).catch(() => {});
-      };
-      audio.addEventListener('loadedmetadata', () => {
-        if (episode.position > 0 && episode.position < audio.duration - 2)
-          audio.currentTime = episode.position;
-      });
-      audio.addEventListener('pause', progress);
-      audio.addEventListener('ended', progress);
-      let checkpoint = 0;
-      audio.addEventListener('timeupdate', () => {
-        if (!audio.paused && Math.abs(audio.currentTime - checkpoint) > 15) {
-          checkpoint = audio.currentTime;
-          progress();
-        }
-      });
-    }
-    if (mediaId === 'personal-preview' && state.preview?.id) media.preview_id = state.preview.id;
-    let last = 0;
-    let listened = 0;
-    audio.addEventListener('play', () => {
-      last = audio.currentTime;
-      track('media_started', media);
-    });
-    audio.addEventListener('seeking', () => {
-      last = audio.currentTime;
-    });
-    audio.addEventListener('timeupdate', () => {
-      const delta = audio.currentTime - last;
-      last = audio.currentTime;
-      if (audio.seeking || delta <= 0 || delta >= 2) return;
-      listened += delta;
-      const thresholds = [
-        [10, 'p10'],
-        [30, 'p30'],
-        [audio.duration * 0.5, 'p50'],
-        [audio.duration * 0.9, 'p90'],
-      ];
-      for (const [seconds, milestone] of thresholds) {
-        const token = mediaId + milestone;
-        if (!(listened >= seconds) || mediaMilestones.has(token)) continue;
-        mediaMilestones.add(token);
-        const details = { ...media, milestone, listened_ms: Math.round(listened * 1000) };
-        track('media_engaged', details);
-        track('media_progress', details);
-      }
-    });
-    audio.addEventListener('ended', () => {
-      const details = { ...media, listened_ms: Math.round(listened * 1000) };
-      track('media_ended', details);
-      if (listened >= audio.duration * 0.9) track('episode_completed', details);
-    });
-  });
 }
 
 function handleError(problem) {
@@ -1220,6 +1196,7 @@ function saveDraft() {
       .then(async () => {
         if (state.locked || screen !== step) return;
         state = await saveProfile(draft, step === firstStep ? state.step : step);
+        if (step !== 'tasteTest' && !state.profile.concepts.length) profile.concepts = [];
       })
       .catch(handleError);
   }, 250);
@@ -1239,7 +1216,6 @@ function rerenderSwitcher() {
   const preview = existing.querySelector('[data-switcher-preview]');
   if (!preview) {
     existing.outerHTML = sampleSwitcher(switcherGoal, switcherStyle);
-    wireMedia();
     return;
   }
   const { goal, style } = resolveSwitcher(switcherGoal, switcherStyle);
@@ -1254,9 +1230,22 @@ function rerenderSwitcher() {
     buildButton.dataset.goal = goal;
     buildButton.dataset.style = style;
   }
-  preview.outerHTML = `<div class="switcher-preview switcher-enter" data-switcher-preview>${switcherPreview(goal, style)}</div>`;
+  const episode = preview.querySelector('[data-switcher-episode]');
+  if (episode && preview.dataset.goal === goal) {
+    episode.querySelectorAll('audio').forEach((audio) => {
+      audio.pause();
+      audio.currentTime = 0;
+    });
+    episode.innerHTML = switcherEpisode(goal, style);
+    // The show identity stays mounted when only the presentation changes.
+  } else {
+    preview.innerHTML = switcherPreview(goal, style);
+    preview.dataset.goal = goal;
+    preview.classList.remove('switcher-enter');
+    void preview.offsetWidth;
+    preview.classList.add('switcher-enter');
+  }
   showError('', existing);
-  wireMedia();
 }
 
 function choose(element) {
@@ -1275,6 +1264,8 @@ function choose(element) {
     element.setAttribute('aria-pressed', String(index === -1));
     if (group === 'topics')
       scope.querySelector('.topic-count').textContent = `${selected.length} of ${limit} selected`;
+    if (group === 'concepts')
+      scope.querySelector('.concept-count').textContent = `${selected.length} of ${limit} selected`;
   } else {
     app.querySelector(`[data-group="${group}"][aria-pressed="true"]`)?.setAttribute('aria-pressed', 'false');
     element.setAttribute('aria-pressed', 'true');
@@ -1303,14 +1294,7 @@ function choose(element) {
   if (screen === 'motivation' && group === 'goal') {
     switcherGoal = value;
     clearTimeout(autoAdvanceTimer);
-    autoAdvanceTimer = setTimeout(() => void transition('next'), 180);
-  } else if (screen === 'taste' && ['depth', 'style', 'practical'].includes(group)) {
-    tasteTouched.add(group);
-    if (group === 'style') stylePreFilled = false;
-    if (canContinue() && (tasteTouched.size >= 3 || group === 'practical')) {
-      clearTimeout(autoAdvanceTimer);
-      autoAdvanceTimer = setTimeout(() => void transition('next'), 220);
-    }
+    autoAdvanceTimer = setTimeout(() => void transition('next'), 90);
   }
 }
 
@@ -1366,6 +1350,37 @@ function toggleClipAudio(clipId, btn) {
 async function transition(action) {
   if (saving) return;
   if (action === 'start' && screen === firstStep && !hasProgress()) return showGoals();
+  const destination = ['next', 'back'].includes(action)
+    ? funnel[funnel.indexOf(screen) + (action === 'back' ? -1 : 1)] : null;
+  // Render ordinary questionnaire steps immediately and serialize their saves.
+  // Generation and concept selection still wait for the server's response.
+  const quickSteps = ['topics', 'outcome', 'taste', 'schedule', 'frustrations', 'focusPrompt'];
+  if (state.started && !state.locked && quickSteps.includes(screen) &&
+      quickSteps.includes(destination) && (action === 'back' || canContinue())) {
+    clearTimeout(saveTimer);
+    clearTimeout(autoAdvanceTimer);
+    const from = screen;
+    const draft = structuredClone(profile);
+    const version = navigationSaveVersion;
+    eventStep(action === 'back' ? 'funnel_step_back' : 'funnel_step_completed');
+    pendingSave = pendingSave.then(async () => {
+      if (version !== navigationSaveVersion) return;
+      state = await saveProfile(draft, destination);
+    }).catch((problem) => {
+      if (version !== navigationSaveVersion) return;
+      navigationSaveVersion++;
+      clearTimeout(saveTimer);
+      if (problem.state) {
+        handleError(problem);
+      } else {
+        navigate(from, true);
+        showError(problem.message || 'Could not save your choices. Please try again.');
+      }
+    });
+    navigate(destination);
+    return;
+  }
+  const startingScreen = screen;
   saving = true;
   clearTimeout(saveTimer);
   clearTimeout(autoAdvanceTimer);
@@ -1374,6 +1389,7 @@ async function transition(action) {
   if (submit) submit.disabled = true;
   try {
     await pendingSave;
+    if (screen !== startingScreen) return;
     if (action === 'start') {
       if (screen === firstStep && profile.goal !== state.profile.goal) {
         state = await saveProfile(profile, state.step);
@@ -1396,7 +1412,7 @@ async function transition(action) {
         eventStep('funnel_step_completed');
         eventStep('funnel_completed');
         try {
-          const result = await api('/api/preview', { profile, revision: state.revision });
+          const result = await api('/api/preview', { profile, revision: state.revision, followups });
           demoGeneration = false;
           apply(result);
           navigate('generate');
@@ -1421,17 +1437,20 @@ async function transition(action) {
     } else if (action === 'checkout') {
       apply(await api('/api/offer', {}));
       navigate(state.step);
+    } else if (action === 'gift') {
+      await api('/api/gift', {});
+      app.querySelector('#gift-status').textContent = 'Check ' + profile.email + ' for your activation link.';
     } else if (action === 'pay') {
       if (state.offer.mobileTest) return testCheckout();
       track('checkout_started');
-      const { url } = await api('/api/checkout', { billing: billingCycle, addons: selectedAddons });
+      const { url } = await api('/api/checkout', { billing: checkoutBilling });
       location.assign(url);
     } else if (action === 'cancel-test') {
       app.querySelector('.back').dataset.act = 'back';
       navigate('checkout', true);
     } else if (action === 'confirm-test' && state.offer.mobileTest) {
       track('checkout_started');
-      const { url } = await api('/api/checkout', { billing: billingCycle, addons: selectedAddons });
+      const { url } = await api('/api/checkout', { billing: checkoutBilling });
       location.assign(url);
     } else if (action === 'send-code' || action === 'resend') {
       const email = state.paymentEmail || loginEmail || form.elements.email.value;
@@ -1450,6 +1469,10 @@ async function transition(action) {
     } else if (action === 'billing') {
       if (state.offer.mobileTest) return showError('Test subscription · No charges or automatic renewals.');
       const { url } = await api('/api/billing', {});
+      location.assign(url);
+    } else if (action === 'cancel-subscription') {
+      if (state.offer.mobileTest) return showError('Test subscription · No charges or automatic renewals.');
+      const { url } = await api('/api/billing/cancel', {});
       location.assign(url);
     } else if (action === 'retry-episode') {
       apply(await api('/api/episodes/retry', {}));
@@ -1473,9 +1496,18 @@ app.addEventListener('click', async (event) => {
     track('cta_activated', { cta_id: act, step_id: screen });
   }
   if (act === 'choose') return choose(element);
+  if (act === 'retry-taste') return loadConcepts();
   if (act === 'switch-goal') {
     switcherGoal = value;
     rerenderSwitcher();
+    return;
+  }
+  if (act === 'sample-episode') {
+    const sample = element.closest('#sample');
+    const audio = sample?.querySelector('audio');
+    if (!audio) return;
+    if (audio.paused) await audio.play().catch(() => showError('Unable to play this episode. Please try again.', sample));
+    else audio.pause();
     return;
   }
   if (act === 'switch-style') {
@@ -1497,21 +1529,14 @@ app.addEventListener('click', async (event) => {
     saveDraft();
     return;
   }
-  if (act === 'select-plan') {
-    billingCycle = value === 'monthly' ? 'monthly' : 'annual';
+  if (act === 'checkout-plan') {
+    checkoutBilling = value === 'monthly' ? 'monthly' : 'annual';
     checkout();
     wireMedia();
     return;
   }
-  if (act === 'toggle-addon') {
-    if (value === 'transcripts' || value === 'weekend') {
-      selectedAddons[value] = !selectedAddons[value];
-      checkout();
-      wireMedia();
-    }
-    return;
-  }
   if (act === 'edit-topics') return editTopics();
+  if (act === 'cancellation-reason') return selectCancellationReason(element);
   if (act === 'cancel-topics') return element.closest('dialog').close();
   if (act === 'save-topics') return saveTopics();
   if (act === 'sample') {
@@ -1530,6 +1555,7 @@ app.addEventListener('click', async (event) => {
     if (state.library && value !== app.querySelector('audio')?.dataset.mediaId) {
       selectedEpisode = value;
       navigate('activation', true);
+      app.querySelector('.listening .player')?.scrollIntoView({ block: 'nearest' });
     }
     const audio = element.closest('.offer-preview')?.querySelector('audio') || app.querySelector('audio');
     if (!audio) return;
@@ -1590,7 +1616,9 @@ app.addEventListener('click', async (event) => {
 
 app.addEventListener('input', (event) => {
   const { id, value } = event.target;
-  if (id === 'topic-search') {
+  if (id === 'followups') {
+    followups = event.target.checked;
+  } else if (id === 'topic-search') {
     topicQuery = value;
     filterTopics();
   } else if (id === 'time') {
@@ -1643,6 +1671,11 @@ app.addEventListener('change', async (event) => {
 });
 
 app.addEventListener('submit', (event) => {
+  if (event.target.id === 'cancellation-note-form') {
+    event.preventDefault();
+    void sendCancellationNote(event.target);
+    return;
+  }
   if (event.target.id !== 'login-form') return;
   event.preventDefault();
   void transition(loginEmail ? 'verify' : 'send-code');
@@ -1650,7 +1683,11 @@ app.addEventListener('submit', (event) => {
 
 window.addEventListener('popstate', async () => {
   if (state.locked) {
-    const next = location.pathname === '/privacy' ? 'privacy' : state.step;
+    const next = location.pathname === '/privacy'
+      ? 'privacy'
+      : location.pathname === '/subscription/confirmation'
+        ? 'confirmation'
+        : state.step;
     if (screen !== next) navigate(next, true);
     else history.replaceState({ screen }, '', routes[screen]);
     return;
@@ -1684,6 +1721,18 @@ async function openSession() {
         return;
       }
     }
+    if (location.pathname === '/subscription/confirmation') {
+      try {
+        apply(await api('/api/cancellation/confirmation', {}));
+        return navigate('confirmation', true);
+      } catch (problem) {
+        apply(await api('/api/session'));
+        if (problem.status === 409 && state.library) return navigate('activation', true);
+        navigate('login', true);
+        showError(problem.message);
+        return;
+      }
+    }
     const params = new URLSearchParams(location.search);
     const goalParam = resolveGoalParam(params.get('goal'));
     const styleParam = STYLES.some((s) => s.id === params.get('style')) ? params.get('style') : '';
@@ -1708,7 +1757,15 @@ async function openSession() {
       return navigate('topics', true);
     }
 
+    const requested = params.get('episode');
+    if (requested && state.library?.episodes.some(ep => ep.id === requested && ep.audio)) {
+      selectedEpisode = requested;
+    }
     navigate(resume(), true);
+    if (requested && selectedEpisode === requested) {
+      const audio = app.querySelector('.tracked-audio');
+      if (audio) void audio.play().catch(() => audio.focus());
+    }
   } catch {
     app.innerHTML = '<main class="body loading">Unable to open PodForMe. Reload and try again.</main>';
   }

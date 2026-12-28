@@ -1,21 +1,26 @@
-import { DatabaseSync } from 'node:sqlite';
-import { resolve } from 'node:path';
-const db = new DatabaseSync(resolve(process.env.DATA_DIR || 'data', 'podforme.sqlite'), { readOnly: true });
-const scalar = (query, ...params) => db.prepare(query).get(...params).n;
-const sessions = scalar('SELECT count(*) n FROM sessions');
-const starts = scalar('SELECT count(*) n FROM sessions WHERE started=1');
-const previews = scalar(
+import { openDatabase } from './database.mjs';
+import { flagRefundReasons } from './cancellation.mjs';
+const db = openDatabase({ readOnly: true });
+const scalar = async (query, ...params) => (await db.prepare(query).get(...params)).n;
+const sessions = await scalar('SELECT count(*) n FROM sessions');
+const starts = await scalar('SELECT count(*) n FROM sessions WHERE started=1');
+const previews = await scalar(
   "SELECT count(DISTINCT session_id) n FROM previews WHERE status='ready' AND json_type(content,'$.episodes')='array'",
 );
-const checkouts = scalar('SELECT count(DISTINCT session_id) n FROM orders WHERE stripe_id IS NOT NULL');
-const paid = scalar('SELECT count(DISTINCT session_id) n FROM orders WHERE paid_invoice IS NOT NULL');
-const consent = scalar('SELECT count(*) n FROM sessions WHERE consent=1');
-const events = db
+const checkouts = await scalar('SELECT count(DISTINCT session_id) n FROM orders WHERE stripe_id IS NOT NULL');
+const paid = await scalar('SELECT count(DISTINCT session_id) n FROM orders WHERE paid_invoice IS NOT NULL');
+const consent = await scalar('SELECT count(*) n FROM sessions WHERE consent=1');
+const events = await db
   .prepare(
     'SELECT name,count(DISTINCT session_id) unique_sessions,count(*) events FROM events GROUP BY name ORDER BY name',
   )
   .all();
-const bySource = db
+const refundReasons = await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cancellation_feedback'").get()
+  ? flagRefundReasons(await db.prepare(
+      "SELECT reason_code,count(*) AS responses FROM cancellation_feedback WHERE outcome='refund' GROUP BY reason_code ORDER BY reason_code",
+    ).all())
+  : [];
+const bySource = await db
   .prepare(
     "SELECT coalesce(nullif(json_extract(s.attribution,'$.source'),''),'direct') source,count(DISTINCT s.id) sessions,count(DISTINCT CASE WHEN s.started=1 THEN s.id END) starts,count(DISTINCT CASE WHEN o.paid_invoice IS NOT NULL THEN s.id END) paid FROM sessions s LEFT JOIN orders o ON o.session_id=s.id GROUP BY source",
   )
@@ -36,9 +41,13 @@ console.log(
       paid_per_session: rate(paid, sessions),
       verified_paid: paid,
       bySource,
+      refund_reasons: refundReasons,
+      generation_review_reasons: refundReasons.filter(({ generation_review }) => generation_review).map(({ reason_code }) => reason_code),
       events,
     },
     null,
     2,
   ),
 );
+
+await db.close();

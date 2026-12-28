@@ -1,12 +1,15 @@
 import Stripe from 'stripe';
+import { armReferrals } from './referral-events.mjs';
+import { stopDraft } from './lifecycle.mjs';
 import { randomUUID } from 'node:crypto';
-import { db, record, session, transaction, orderFor, activeOrder } from './store.mjs';
+import { db, hash, record, session, transaction, orderFor, activeOrder } from './store.mjs';
 import { enqueueEpisode, processQueue, generationAvailable } from './jobs.mjs';
 
 const {
   STRIPE_ACCOUNT_ID,
   STRIPE_SECRET_KEY,
   STRIPE_PRICE_ID,
+  STRIPE_ANNUAL_PRICE_ID,
   STRIPE_WEBHOOK_SECRET,
   APP_ORIGIN,
   RESEND_API_KEY,
@@ -16,15 +19,16 @@ const stripe = STRIPE_SECRET_KEY
   ? new Stripe(STRIPE_SECRET_KEY, { timeout: 20000, maxNetworkRetries: 1 })
   : null;
 const origin = APP_ORIGIN ? new URL(APP_ORIGIN).origin : '';
-const price = Number(process.env.PLAN_PRICE_CENTS || 999);
+const annualPrice = 12000;
+const monthlyPrice = 1500;
 const live = STRIPE_SECRET_KEY?.includes('_live_');
-if (!Number.isInteger(price) || price < 100 || price > 99999) throw Error('Invalid monthly price.');
+
 const configured = !!(
   !process.env.VERCEL &&
   generationAvailable &&
   stripe &&
   STRIPE_ACCOUNT_ID &&
-  STRIPE_PRICE_ID &&
+  (STRIPE_ANNUAL_PRICE_ID || STRIPE_PRICE_ID) &&
   STRIPE_WEBHOOK_SECRET &&
   RESEND_API_KEY &&
   RESEND_FROM &&
@@ -32,19 +36,15 @@ const configured = !!(
 );
 export const offer = {
   ...(process.env.PODFORME_MOBILE_TEST === '1' ? { mobileTest: true } : {}),
-  id: 'ny2027-monthly',
-  plan_key: 'personal_monthly',
-  price_cents: price,
-  annual_cents: 12000,
-  annual_compare_cents: 18000,
-  monthly_cents: 1500,
-  addons: {
-    transcripts: { annual_cents: 3600, annual_compare_cents: 4800, monthly_cents: 400 },
-    weekend: { annual_cents: 4800, annual_compare_cents: 6000, monthly_cents: 500 },
-  },
+  id: 'ny2027-annual',
+  plan_key: 'personal_annual',
+  price_cents: annualPrice,
+  annual_cents: annualPrice,
+  monthly_cents: monthlyPrice,
+  monthly_available: !!STRIPE_PRICE_ID,
   currency: 'USD',
-  cadence: 'month',
-  available: configured,
+  cadence: 'year',
+  available: configured && !!STRIPE_ANNUAL_PRICE_ID,
 };
 const unavailable = () =>
   Object.assign(Error('Checkout is temporarily unavailable. Your show is saved.'), { status: 503 });
@@ -57,39 +57,47 @@ function checkPrice(item, expected) {
     item.id !== expected.price_id ||
     item.unit_amount !== expected.amount ||
     item.currency !== 'usd' ||
-    item.recurring?.interval !== 'month' ||
+    item.recurring?.interval !== (expected.price_id === STRIPE_ANNUAL_PRICE_ID ? 'year' : 'month') ||
     item.recurring.interval_count !== 1
   )
     throw Error('The subscription price could not be verified.');
 }
 
-async function checkout(s) {
-  if (!configured) throw unavailable();
+async function checkout(s, billing = 'annual') {
+  if (!offer.available || (await activeOrder(s.id))?.price_id === 'gift') throw unavailable();
+  if (!['annual', 'monthly'].includes(billing)) throw unavailable();
+  const selectedPrice = billing === 'monthly' ? STRIPE_PRICE_ID : STRIPE_ANNUAL_PRICE_ID;
+  const amount = billing === 'monthly' ? monthlyPrice : annualPrice;
+  if (!selectedPrice) throw unavailable();
   const account = await stripe.accounts.retrieveCurrent();
   if (account.id !== STRIPE_ACCOUNT_ID || (live && !account.charges_enabled)) throw unavailable();
-  const prior = orderFor(s.id);
+  const prior = await orderFor(s.id);
   if (prior?.subscription) throw Error('Sign in to manage your subscription.');
+  if (prior?.price_id !== selectedPrice && prior?.status === 'creating') throw pending();
   if (prior?.stripe_id && ['open', 'processing'].includes(prior.status)) {
     const existing = await stripe.checkout.sessions.retrieve(prior.stripe_id);
-    if (existing.status === 'open') return { url: existing.url };
+    if (existing.status === 'open') {
+      if (prior.price_id !== selectedPrice) throw pending();
+      return { url: existing.url };
+    }
     if (existing.status === 'complete') {
       await reconcileCheckout(prior, existing);
       return { url: origin + '/login' };
     }
   }
 
-  const plan = await stripe.prices.retrieve(STRIPE_PRICE_ID);
-  checkPrice(plan, { price_id: STRIPE_PRICE_ID, amount: price });
+  const plan = await stripe.prices.retrieve(selectedPrice);
+  checkPrice(plan, { price_id: selectedPrice, amount });
   if (!plan.active || plan.livemode !== live) throw unavailable();
-  const attempt = transaction(() => {
-    const current = orderFor(s.id);
+  const attempt = await transaction(async () => {
+    const current = await orderFor(s.id);
     if (current?.status === 'creating') return current;
     if (current?.id !== prior?.id) throw pending();
     const id = randomUUID();
-    db.prepare(
+    await db.prepare(
       "INSERT INTO orders(id,session_id,price_id,amount,created,status) VALUES(?,?,?,?,?,'creating')",
-    ).run(id, s.id, STRIPE_PRICE_ID, price, Date.now());
-    return orderFor(s.id);
+    ).run(id, s.id, selectedPrice, amount, Date.now());
+    return await orderFor(s.id);
   });
   const savedProfile = JSON.parse(s.profile || '{}');
   const metadata = { product: 'podforme', attempt: attempt.id, account: STRIPE_ACCOUNT_ID };
@@ -113,16 +121,16 @@ async function checkout(s) {
     },
     { idempotencyKey: 'podforme-checkout-' + attempt.id },
   );
-  db.prepare("UPDATE orders SET stripe_id=?,status='open' WHERE id=? AND status='creating'").run(
+  await db.prepare("UPDATE orders SET stripe_id=?,status='open' WHERE id=? AND status='creating'").run(
     created.id,
     attempt.id,
   );
   return { url: created.url };
 }
 
-export async function beginCheckout(s) {
+export async function beginCheckout(s, billing) {
   try {
-    return await checkout(s);
+    return await checkout(s, billing);
   } catch (error) {
     throw error.status ? error : unavailable();
   }
@@ -140,7 +148,10 @@ function verifySubscription(order, sub) {
     sub.items.data[0].quantity !== 1
   )
     throw Error('The subscription does not match this show.');
-  checkPrice(sub.items.data[0].price, order);
+  const item = sub.items.data[0].price;
+  if (STRIPE_ANNUAL_PRICE_ID && item.id === STRIPE_ANNUAL_PRICE_ID && order.price_id === STRIPE_PRICE_ID) {
+    checkPrice(item, { price_id: STRIPE_ANNUAL_PRICE_ID, amount: offer.annual_cents });
+  } else checkPrice(item, order);
 }
 
 async function reconcile(order, subscriptionId, email) {
@@ -160,11 +171,11 @@ async function reconcile(order, subscriptionId, email) {
         ? 'canceled'
         : 'pending';
   const cancelAt = sub.cancel_at ? sub.cancel_at * 1000 : sub.cancel_at_period_end ? expires : null;
-  const s = session(order.session_id);
-  transaction(() => {
-    const latest = orderFor(s.id);
+  const s = await session(order.session_id);
+  await transaction(async () => {
+    const latest = await orderFor(s.id);
     if (latest?.id !== order.id) throw Error('The order does not match this show.');
-    db.prepare(
+    await db.prepare(
       `UPDATE orders SET subscription=?,customer=?,email=COALESCE(email,?),status=?,expires=?,cancel_at=?,
       verified=?,paid_invoice=? WHERE id=?`,
     ).run(
@@ -179,21 +190,31 @@ async function reconcile(order, subscriptionId, email) {
       order.id,
     );
     if (status === 'active') {
-      if (!latest.paid_invoice) record(s, 'subscription_created', { plan_key: offer.plan_key }, 'server');
+      await stopDraft(s.id);
+      const item = sub.items.data[0].price;
+      if (item.id !== latest.price_id)
+        await db.prepare('UPDATE orders SET price_id=?,amount=? WHERE id=?').run(item.id, item.unit_amount, latest.id);
+      if (!latest.paid_invoice) {
+        await record(s, 'subscription_created', { plan_key: offer.plan_key }, 'server');
+        const { ref } = JSON.parse(s.attribution);
+        if (ref && await db.prepare('SELECT 1 FROM referrals WHERE code=?').get(ref))
+          await record(s, 'referral_converted', { share_id: hash(ref) }, 'server');
+      }
       else if (invoice.id !== latest.paid_invoice)
-        record(s, 'subscription_renewed', { plan_key: offer.plan_key }, 'server');
+        await record(s, 'subscription_renewed', { plan_key: offer.plan_key }, 'server');
       if (invoice.id !== latest.paid_invoice)
-        record(s, 'payment_succeeded', { amount: invoice.amount_paid, currency: 'usd' }, 'server');
-      db.prepare("UPDATE sessions SET step='activation',updated=? WHERE id=?").run(
+        await record(s, 'payment_succeeded', { amount: invoice.amount_paid, currency: 'usd' }, 'server');
+      await db.prepare("UPDATE sessions SET step='activation',updated=? WHERE id=?").run(
         new Date().toISOString(),
         s.id,
       );
     }
-    enqueueEpisode(s);
+    await enqueueEpisode(s);
     if (status === 'canceled' && latest.status !== 'canceled')
-      record(s, 'subscription_cancelled', {}, 'server');
+      await record(s, 'subscription_cancelled', {}, 'server');
   });
-  processQueue();
+  await armReferrals();
+  await processQueue();
 }
 
 async function reconcileCheckout(order, checkout) {
@@ -224,19 +245,76 @@ async function reconcileCheckout(order, checkout) {
 }
 
 export async function confirmCheckout(s, id) {
-  const order = orderFor(s.id);
+  const order = await orderFor(s.id);
   if (!configured || !id || id !== order?.stripe_id)
     throw Error('We couldn’t find this checkout. Please sign in with your payment email.');
-  if (!activeOrder(s.id)) await reconcileCheckout(order, await stripe.checkout.sessions.retrieve(id));
-  if (!activeOrder(s.id)) throw pending();
+  if (!await activeOrder(s.id)) await reconcileCheckout(order, await stripe.checkout.sessions.retrieve(id));
+  if (!await activeOrder(s.id)) throw pending();
 }
 
-export async function manageBilling(s) {
-  const order = activeOrder(s.id);
-  if (!configured || !order) throw unavailable();
+export async function cancellationFor(s, order) {
+  if (order === undefined) order = await orderFor(s.id);
+  if (!order?.subscription) return null;
+  const feedback = await db.prepare('SELECT reason_code,note FROM cancellation_feedback WHERE session_id=?').get(s.id);
+  const details = { reasonCode: feedback?.reason_code ?? null, note: feedback?.note ?? null };
+  if (order.refund_id && order.refund_amount > 0)
+    return { kind: 'refund', amount: order.refund_amount, ...details };
+  if (order.status === 'canceled' || order.cancel_at) return { kind: 'canceled', ...details };
+  return null;
+}
+
+export async function refreshCancellation(s) {
+  const order = await orderFor(s.id);
+  if (!configured || !order?.subscription) throw unavailable();
+  await reconcile(order, order.subscription, order.email);
+  const latest = await orderFor(s.id);
+  let refund = null;
+  if (latest.paid_invoice) {
+    const refunds = await stripe.refunds.list({ invoice: latest.paid_invoice, limit: 100 });
+    refund = refunds.data.find((item) =>
+      ['pending', 'succeeded'].includes(item.status) && item.amount > 0 && item.currency === 'usd');
+  }
+  await db.prepare('UPDATE orders SET refund_id=?,refund_amount=? WHERE id=?').run(
+    refund?.id ?? null,
+    refund?.amount ?? null,
+    latest.id,
+  );
+  const confirmation = await cancellationFor(s);
+  if (!confirmation) throw Object.assign(Error('Your subscription is still active.'), { status: 409 });
+  return confirmation;
+}
+
+export async function manageBilling(s, annual = false, cancel = false) {
+  const order = await activeOrder(s.id);
+  if (!configured || !order?.customer) throw unavailable();
+  let flow_data;
+  if (annual) {
+    if (!STRIPE_ANNUAL_PRICE_ID || order.price_id !== STRIPE_PRICE_ID || order.cancel_at) throw unavailable();
+    const [sub, plan] = await Promise.all([
+      stripe.subscriptions.retrieve(order.subscription), stripe.prices.retrieve(STRIPE_ANNUAL_PRICE_ID),
+    ]);
+    verifySubscription(order, sub);
+    checkPrice(plan, { price_id: STRIPE_ANNUAL_PRICE_ID, amount: offer.annual_cents });
+    if (!plan.active || plan.livemode !== live || sub.items.data[0].price.product !== plan.product) throw unavailable();
+    flow_data = {
+      type: 'subscription_update_confirm',
+      subscription_update_confirm: {
+        subscription: sub.id,
+        items: [{ id: sub.items.data[0].id, price: plan.id, quantity: 1 }],
+      },
+    };
+  }
+  if (cancel) {
+    if (order.cancel_at) return { url: origin + '/subscription/confirmation' };
+    flow_data = {
+      type: 'subscription_cancel',
+      subscription_cancel: { subscription: order.subscription },
+    };
+  }
   const portal = await stripe.billingPortal.sessions.create({
     customer: order.customer,
-    return_url: origin + '/today',
+    ...(flow_data ? { flow_data } : {}),
+    return_url: origin + (cancel ? '/subscription/confirmation' : '/today'),
   });
   return { url: portal.url };
 }
@@ -247,16 +325,16 @@ export async function handleWebhook(raw, signature) {
   if (!configured) throw unavailable();
   if (event.livemode !== live || (event.account && event.account !== STRIPE_ACCOUNT_ID))
     throw Error('Incorrect payment account or mode.');
-  if (db.prepare('SELECT 1 FROM webhook_events WHERE id=?').get(event.id)) return;
+  if (await db.prepare('SELECT 1 FROM webhook_events WHERE id=?').get(event.id)) return;
   const object = event.data.object;
   if (event.type === 'checkout.session.async_payment_failed') {
-    db.prepare("UPDATE orders SET status='failed' WHERE stripe_id=? AND status IN ('open','processing') AND subscription IS NULL").run(object.id);
+    await db.prepare("UPDATE orders SET status='failed' WHERE stripe_id=? AND status IN ('open','processing') AND subscription IS NULL").run(object.id);
   } else if (['checkout.session.completed', 'checkout.session.async_payment_succeeded'].includes(event.type)) {
-    const order = db.prepare('SELECT * FROM orders WHERE stripe_id=?').get(object.id);
+    const order = await db.prepare('SELECT * FROM orders WHERE stripe_id=?').get(object.id);
     if (order && object.payment_status === 'paid')
       await reconcileCheckout(order, await stripe.checkout.sessions.retrieve(object.id));
     else if (order && event.type === 'checkout.session.completed')
-      db.prepare("UPDATE orders SET status='processing' WHERE id=? AND status='open'").run(order.id);
+      await db.prepare("UPDATE orders SET status='processing' WHERE id=? AND status='open'").run(order.id);
   } else if (
     [
       'invoice.paid',
@@ -267,15 +345,15 @@ export async function handleWebhook(raw, signature) {
   ) {
     const id =
       object.object === 'subscription' ? object.id : object.parent?.subscription_details?.subscription;
-    const order = id && db.prepare('SELECT * FROM orders WHERE subscription=?').get(id);
+    const order = id && await db.prepare('SELECT * FROM orders WHERE subscription=?').get(id);
     if (order) await reconcile(order, id, order.email);
   }
-  db.prepare('INSERT OR IGNORE INTO webhook_events(id,received) VALUES(?,?)').run(event.id, Date.now());
+  await db.prepare('INSERT OR IGNORE INTO webhook_events(id,received) VALUES(?,?)').run(event.id, Date.now());
 }
 
 export async function refreshSubscriptions() {
   if (!configured) return;
-  const old = db
+  const old = await db
     .prepare(
       `SELECT * FROM orders WHERE subscription IS NOT NULL AND verified<?
        AND (status='pending' OR (status='active' AND expires<=?))

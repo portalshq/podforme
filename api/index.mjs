@@ -1,7 +1,11 @@
-// Vercel invokes this handler per request. Local SQLite is for preview sessions only.
+// Vercel uses temporary storage for local media and the preview SQLite fallback.
 process.env.VERCEL = '1';
 process.env.DATA_DIR = '/tmp/podforme';
 process.env.SECURE_COOKIE = '1';
+if (process.env.AUDIO_SPEECH_PROVIDER) {
+  process.env.FFMPEG_PATH ||= (await import('@ffmpeg-installer/ffmpeg')).default.path;
+  process.env.FFPROBE_PATH ||= (await import('@ffprobe-installer/ffprobe')).default.path;
+}
 const { handleRequest } = await import('../src/server.mjs');
 
 export default async function handler(req, res) {

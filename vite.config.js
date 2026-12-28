@@ -1,4 +1,5 @@
 import { cp } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -13,6 +14,28 @@ export default {
     allowedHosts: true,
   },
   plugins: [
+    {
+      name: 'podforme-api',
+      apply: 'serve',
+      async configureServer(server) {
+        const envFile = resolve(projectRoot, '.env.local');
+        if (existsSync(envFile)) process.loadEnvFile(envFile);
+        const { handleRequest } = await import('./src/server.mjs');
+        const { schedule } = await import('./src/jobs.mjs');
+        const { armMail } = await import('./src/lifecycle.mjs');
+        server.middlewares.use((req, res, next) => {
+          const path = (req.url || '').split('?')[0];
+          if (path === '/api' || path.startsWith('/api/') || path === '/sample' ||
+              path.startsWith('/listen/') || path.startsWith('/stack/')) {
+            void handleRequest(req, res);
+            return;
+          }
+          next();
+        });
+        schedule();
+        armMail();
+      },
+    },
     {
       name: 'podforme-source-modules',
       configureServer(server) {

@@ -28,7 +28,8 @@ const p = {
 };
 test('profile validation rejects invalid choices, custom subjects, short prompts and missing listening preferences', () => {
   assert.ok(TOPICS.length >= 45);
-  assert.equal(PROGRESS_STEPS.length, 8);
+  assert.equal(PROGRESS_STEPS.length, 10);
+  assert.deepEqual(PROGRESS_STEPS.slice(-4), ['focusPrompt', 'tasteTest', 'email', 'checkout']);
   assert.deepEqual(validateProfile(p, true), p);
   assert.throws(() => validateProfile({ ...p, topics: '' }));
   for (const changes of [

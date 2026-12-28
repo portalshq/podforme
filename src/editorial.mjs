@@ -5,6 +5,8 @@ export const FUNNEL_STEPS = [
   'taste',
   'schedule',
   'frustrations',
+  'focusPrompt',
+  'tasteTest',
   'email',
   'generate',
   'checkout',
@@ -18,12 +20,16 @@ export const PROGRESS_STEPS = [
   'taste',
   'schedule',
   'frustrations',
+  'focusPrompt',
+  'tasteTest',
   'email',
   'checkout',
 ];
 
 export const PROMPT_MIN_LENGTH = 25;
 export const PROMPT_MAX_LENGTH = 400;
+export const TASTE_TEST_SIZE = 4;
+export const TASTE_SELECTION_LIMIT = 3;
 
 export const GOAL_ALIASES = {
   ahead: 'ahead',
@@ -144,14 +150,14 @@ export const FRUSTRATIONS = [
 export const DEPTHS = [
   {id:'brief', label:'Focused briefing', desc:'The important point, quickly'},
   {id:'balanced', label:'Balanced explanation', desc:'The idea, context and implications'},
-  {id:'deep', label:'Deep exploration', desc:'Connections, nuance and the bigger picture'}
+  {id:'deep', label:'Deep exploration', desc:'Connections, nuance and the details'}
 ];
 
 export const STYLES = [
   {id:'clear', label:'Clear and concise', desc:'Get to the point without filler'},
   {id:'story', label:'Story-driven', desc:'Make the idea memorable through narrative'},
-  {id:'analytical', label:'Analytical', desc:'Compare evidence, trade-offs and competing explanations'},
-  {id:'conversational', label:'Conversational', desc:'A smart guide who makes difficult ideas feel approachable'}
+  {id:'analytical', label:'Analytical', desc:'Compare evidence and trade-offs'},
+  {id:'conversational', label:'Conversational', desc:'Make difficult ideas feel approachable'}
 ];
 
 export const PRACTICALITY = [
@@ -168,14 +174,6 @@ export const ROUTINES = [
 ];
 
 export const DURATIONS = [5, 10, 15, 20];
-
-export const CONCEPTS = [
-  {id:'lesson', label:'A useful lesson', title:'The skill you should practice before the year gets busy', desc:'A skill to practice daily.'},
-  {id:'briefing', label:'A sharp briefing', title:'What changed this week — and what it means for you', desc:'How news affects your choices.'},
-  {id:'story', label:'A surprising story', title:'The overlooked idea that changed how people work', desc:'A story with a lesson for today.'},
-  {id:'deep-dive', label:'A deeper exploration', title:'Inside the system behind the headline', desc:'What the evidence reveals.'},
-  {id:'perspective', label:'A different perspective', title:'The question most people are asking the wrong way', desc:'A fresh take on a familiar idea.'}
-];
 
 export const DEFAULT_PROFILE = {
   goal:'', topics:[], frustrations:[], depth:'balanced', style:'clear', practical:'balanced',
@@ -223,14 +221,20 @@ export function validateTopics(topics, limit = INITIAL_TOPIC_LIMIT) {
   return topics;
 }
 
-export function validateProfile(p, complete = false, limit = INITIAL_TOPIC_LIMIT) {
+export function tasteInputs(profile) {
+  const { goal, topics, frustrations, depth, style, practical, duration, routine, focusPrompt } = profile;
+  return { goal, topics, frustrations, depth, style, practical, duration, routine, focusPrompt };
+}
+
+export function validateProfile(p, complete = false, limit = INITIAL_TOPIC_LIMIT, conceptOptions = []) {
   if (!p || typeof p !== 'object') throw Error('Choose your preferences.');
   if (!new Set(GOALS.map(x => x.id)).has(p.goal) && p.goal !== '') throw Error('Choose a valid ambition.');
   if (complete || !Array.isArray(p.topics) || p.topics.length) validateTopics(p.topics, limit);
   if (p.custom) throw Error('Choose topics from the list.');
   listValid(p.frustrations ?? [], 4, new Set(FRUSTRATIONS.map(x => x.id)), 'Choose up to four frustrations.');
   const concepts = p.concepts ?? [];
-  listValid(concepts, 3, new Set(CONCEPTS.map(x => x.id)), 'Choose up to three episode concepts.');
+  const conceptById = new Map(conceptOptions.map(concept => [concept.id, concept]));
+  listValid(concepts, TASTE_SELECTION_LIMIT, conceptById, 'Choose up to three of your episode ideas.');
   for (const [key, options] of [['depth', DEPTHS], ['style', STYLES], ['practical', PRACTICALITY], ['routine', ROUTINES]]) {
     if (!options.some(x => x.id === p[key]) && !(key==='routine' && p[key]==='')) throw Error('Invalid ' + key + '.');
   }
@@ -259,6 +263,7 @@ export function validateProfile(p, complete = false, limit = INITIAL_TOPIC_LIMIT
     time: p.time,
     timezone: normalizeTimeZone(p.timezone),
     concepts,
+    ...(concepts.length ? { conceptGuide: concepts.map(id => conceptById.get(id)) } : {}),
     listenerName,
     focusPrompt,
     email,
