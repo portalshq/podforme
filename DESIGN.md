@@ -120,6 +120,8 @@ Use flat surfaces, tonal contrast and spacing to establish hierarchy. Show keybo
 
 **Checkout.** Match the campaign heading to the monthly price at 40px, or 32px for narrow phones. Use one primary action and state the billing period and cancellation terms. Confirm payment before sign-in.
 
+**Cancellation confirmation.** Lead with a navy confirmation banner using the exact canceled or Stripe-verified refund copy. Put the muted prompt above six wrapping pill chips. Selected chips use the blue accent with dark ink. After a tap, replace the prompt with `Thanks — logged.`, an optional single-line note field, and a quiet Send link; below 480px, the field takes the full row and Send sits beneath it. Keep the confirmation header limited to Privacy and, when still available, My show.
+
 ## Do's and Don'ts
 
 - Do lead with the question or outcome the listener needs.

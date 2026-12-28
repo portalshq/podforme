@@ -1412,6 +1412,18 @@ button.episode-row:hover {
     font-size: .8125rem;
     padding: var(--s2);
   }
+
+  .cancellation-note-row {
+    flex-wrap: wrap;
+  }
+
+  .cancellation-note-row input {
+    flex-basis: 100%;
+  }
+
+  .cancellation-send {
+    margin-left: auto;
+  }
 }
 
 @media (max-width: 389px) {

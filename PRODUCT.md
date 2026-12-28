@@ -22,3 +22,11 @@ Non-refundable card fees: Original Stripe processing fees are lost on every refu
 Reserve risk: A spike in refunds or disputes can trigger a Stripe rolling reserve (commonly 10% held for 90 days). Acknowledge every refund request within 24 hours and process promptly so impatient buyers don't escalate to chargebacks.
 
 Activation dependency: A guarantee only pays off if users reach their "aha moment" before Day 14. Track Episode 1–3 completion and Useful/Skip engagement inside Week 1.
+
+## Cancellation confirmation and refund feedback
+
+After a cancellation or refund is confirmed, show one of two banners: `Canceled — you won't be charged again.` or `Refund started — $120 returns to your card in 5–10 business days.` The refund amount must reflect Stripe’s verified refund.
+
+Below the banner, offer one optional single-tap reason with no Submit button: `Not listening enough`, `Too generic or shallow`, `Wrong tone or voice`, `Missing topics I care about`, `Too expensive`, or `Just trying it out`. After the tap, replace the prompt with `Thanks — logged.` and offer an optional single-line note (`Want to add a quick note? (optional)`) with a quiet `Send` link.
+
+Store `reason_code` alongside `plan`, `days_active`, `episodes_completed`, and `useful_skip_ratio`. If more than 10% of refunds select the same reason, treat it as a prompt or generation defect to fix immediately—not a pricing problem.

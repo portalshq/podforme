@@ -11,6 +11,7 @@ application_default_credentials.json
 *.log
 node_modules/
 dist/
+.coverage/
 data/
 .DS_Store
 .vercel

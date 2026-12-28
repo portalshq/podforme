@@ -9,6 +9,7 @@ export default defineConfig({
     include: ['test/**/*.vitest.mjs'],
     coverage: {
       provider: 'v8',
+      reportsDirectory: '.coverage',
       include: ['src/cancellation.mjs', 'public/confirmation.js'],
       thresholds: {
         statements: 95,

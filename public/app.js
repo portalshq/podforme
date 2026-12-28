@@ -186,6 +186,12 @@ function header() {
   if (adMode) {
     return `<header class="container header header-stripped">${logo()}</header>`;
   }
+  if (screen === 'confirmation') {
+    return `<header class="container header">${logo()}<nav>
+      <a class="body link-button" data-act="privacy" href="/privacy">Privacy</a>
+      ${state.library ? button('My show', 'home', 'button small') : ''}
+    </nav></header>`;
+  }
   return `<header class="container header">${logo()}<nav>
     <!--<a class="body link-button" data-act="privacy" href="/privacy">Privacy</a>-->
     ${!state.library ? button('Sign in', 'login', 'link-button small') : ''}

@@ -17,7 +17,11 @@ const events = await db
   .all();
 const refundReasons = await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cancellation_feedback'").get()
   ? flagRefundReasons(await db.prepare(
-      "SELECT reason_code,count(*) AS responses FROM cancellation_feedback WHERE outcome='refund' GROUP BY reason_code ORDER BY reason_code",
+      `SELECT cf.reason_code,count(*) AS responses
+       FROM cancellation_feedback cf
+       LEFT JOIN orders o ON o.session_id=cf.session_id AND o.subscription IS NOT NULL
+       WHERE cf.outcome='refund' OR (o.refund_id IS NOT NULL AND o.refund_amount>0)
+       GROUP BY cf.reason_code ORDER BY cf.reason_code`,
     ).all())
   : [];
 const bySource = await db
