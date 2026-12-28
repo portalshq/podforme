@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { activeOrder, currentPreview, db, hash, media, orderFor, record, session, transaction } from './store.mjs';
 import { getLink, day, escape, markOpened, redeemGift, rateEpisode, enabled } from './lifecycle.mjs';
 import { enqueueEpisode, processQueue } from './jobs.mjs';
+import { newDevice, verifiedDevice } from './advocacy.mjs';
 import { manageBilling } from './billing.mjs';
 
 const origin = process.env.APP_ORIGIN ? new URL(process.env.APP_ORIGIN).origin : '';
@@ -70,7 +71,7 @@ async function card(req, res, card, privatePath, part) {
     <p><a download="learning-stack.png" href="${path}/image">Save card</a> · <a download="learning-stack.mp4" href="${path}/video">Save video</a></p>`;
   if (privatePath && !card.published) return page(res, 'My 2027 Learning Stack',
     content + '<form method="post"><p>Anyone with the link will be able to see this card and play your clip.</p><button>Publish to share</button></form>');
-  const ref = await db.prepare('SELECT code FROM referrals WHERE sender=?').get(card.session_id);
+  const ref = await db.prepare('SELECT code FROM campaign_links WHERE sender=? UNION ALL SELECT code FROM referrals WHERE sender=? LIMIT 1').get(card.session_id, card.session_id);
   const actions = privatePath ? `<p><a href="https://www.linkedin.com/sharing/share-offsite/?url=${share}">LinkedIn</a> ·
     <a href="https://twitter.com/intent/tweet?url=${share}">X</a> · <a href="https://wa.me/?text=${share}">WhatsApp</a></p>` :
     `<a href="/start?utm_source=learning_stack&amp;ref=${ref.code}">Create your own show</a>`;
@@ -84,23 +85,31 @@ export async function handleLink(req, res, path, cookie, audio) {
   res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; media-src 'self'; form-action 'self'; frame-ancestors 'none'");
   const [, section, token, part, extra] = path.split('/');
-  if (!enabled || extra || !/^[a-f0-9]{64}$/.test(token) || !['GET', 'HEAD', 'POST'].includes(req.method)) return missing(res);
+  if (extra || !/^[a-f0-9]{64}$/.test(token) || !['GET', 'HEAD', 'POST'].includes(req.method)) return missing(res);
   if (req.method === 'POST' && req.headers.origin && req.headers.origin !== origin) return missing(res);
   if (section === 'stack') {
-    if (req.method === 'POST') return missing(res);
+    if (!enabled || req.method === 'POST') return missing(res);
     return card(req, res, await db.prepare('SELECT * FROM learning_cards WHERE code=? AND published=1').get(token), null, part);
   }
   const link = await getLink(token);
-  if (!link) return missing(res);
+  if (!link || (!enabled && link.kind !== 'preview')) return missing(res);
   const s = await session(link.session_id);
   const order = await activeOrder(s.id);
   const { kind } = link;
+  if (kind === 'preview') {
+    if (req.method === 'POST') return missing(res);
+    const preview = await db.prepare("SELECT * FROM previews WHERE id=? AND session_id=? AND status='ready'").get(link.episode, s.id);
+    if (!preview) return missing(res);
+    if (part === 'audio') return audio(req, res, preview, s.id);
+    if (part) return missing(res);
+    return page(res, 'Your free preview', '<audio controls src="/listen/' + token + '/audio"></audio>');
+  }
   if (kind === 'feed' && order && req.method !== 'POST') return feed(req, res, s, '/listen/' + token, part, audio);
   if (kind === 'share' && order)
     return card(req, res, await db.prepare('SELECT * FROM learning_cards WHERE session_id=?').get(s.id), '/listen/' + token, part);
-  if (part || kind === 'note' || (!order && !['stop', 'resume', 'gift'].includes(kind))) return missing(res);
+  if (part || kind === 'note' || (!order && !['stop', 'resume', 'gift', 'pass'].includes(kind))) return missing(res);
   const labels = { more: 'Mark Useful', less: 'Skip this angle', play: 'Play episode', resume: 'Resume my show',
-    stop: 'Stop follow-ups', annual: 'Review annual billing', gift: 'Activate 14 free days' };
+    stop: 'Stop follow-ups', annual: 'Review annual billing', pass: 'Build my show', gift: 'Activate my gift', referral: 'Share a clip' };
   const clicked = req.method === 'GET' && req.headers['sec-fetch-user'] === '?1' && ['play', 'resume'].includes(kind);
   if (!clicked && req.method !== 'POST')
     return page(res, labels[kind], '<form method="post"><button>' + labels[kind] + '</button></form>');
@@ -108,10 +117,23 @@ export async function handleLink(req, res, path, cookie, audio) {
     await db.prepare('UPDATE delivery SET stopped=1 WHERE email=(SELECT email FROM delivery WHERE session_id=?)').run(s.id);
     return page(res, 'Follow-ups stopped', '<p>You’ll still receive essential account emails.</p>');
   }
+  if (kind === 'pass') {
+    res.setHeader('Set-Cookie', [cookie('pf_session', s.id), cookie('pf_login', '', 0)]);
+    return redirect(res, '/start');
+  }
   if (kind === 'resume') {
     if (order || (await orderFor(s.id))?.subscription) return redirect(res, '/login');
     res.setHeader('Set-Cookie', [cookie('pf_session', s.id), cookie('pf_login', '', 0)]);
     return redirect(res, '/offer');
+  }
+  if (kind === 'referral') {
+    const login = randomBytes(32).toString('hex');
+    await transaction(async () => {
+      if (!(await db.prepare('DELETE FROM mail_links WHERE digest=?').run(link.digest)).changes) throw Error('Link already used.');
+      await db.prepare('INSERT INTO logins VALUES(?,?,?)').run(hash(login), s.id, Date.now() + 30 * day);
+    });
+    res.setHeader('Set-Cookie', [cookie('pf_login', login), cookie('pf_session', '', 0)]);
+    return redirect(res, '/today?share=1' + (link.episode ? '&episode=' + encodeURIComponent(link.episode) : ''));
   }
   if (kind === 'annual') {
     const portal = await manageBilling(s, true);
@@ -127,17 +149,20 @@ export async function handleLink(req, res, path, cookie, audio) {
     return page(res, 'Thanks for the feedback', '<p>We’ll use this when planning your next episode.</p>');
   }
   const login = randomBytes(32).toString('hex');
+  const currentDevice = req.headers.cookie?.match(/(?:^|; *)pf_device=([^;]+)/)?.[1];
+  const device = verifiedDevice(currentDevice) ? currentDevice : newDevice();
   await transaction(async () => {
     if (!(await db.prepare('DELETE FROM mail_links WHERE digest=?').run(link.digest)).changes) throw Error('Link already used.');
     if (kind === 'play') await markOpened(link.episode);
     if (kind === 'gift') {
-      await redeemGift(s);
+      await redeemGift(s, verifiedDevice(device));
       await enqueueEpisode(s);
     }
     await db.prepare('INSERT INTO logins VALUES(?,?,?)').run(hash(login), s.id, Date.now() + 30 * day);
     await record(s, 'email_player_opened', { kind }, 'server');
   });
   if (kind === 'gift') await processQueue();
-  res.setHeader('Set-Cookie', [cookie('pf_login', login), cookie('pf_session', '', 0)]);
+  res.setHeader('Set-Cookie', [cookie('pf_login', login), cookie('pf_session', '', 0),
+    cookie('pf_device', device, 365 * 86400)]);
   return redirect(res, kind === 'gift' ? '/today' : '/today?episode=' + link.episode);
 }

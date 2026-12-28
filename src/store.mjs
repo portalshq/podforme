@@ -2,7 +2,7 @@ import { openDatabase, data, root } from './database.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { INITIAL_TOPIC_LIMIT, tasteInputs, validateProfile } from './editorial.mjs';
+import { INITIAL_TOPIC_LIMIT, fallbackTasteConcepts, tasteInputs, validateProfile } from './editorial.mjs';
 
 export { data, root };
 export const media = join(data, 'media');
@@ -65,6 +65,10 @@ CREATE TABLE IF NOT EXISTS delivery(
   session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
   email TEXT NOT NULL, opted_in INTEGER NOT NULL, first_episode TEXT, delivered_at INTEGER, stopped INTEGER DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS recovery_sms(
+  session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  phone TEXT NOT NULL, verified_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS mail_queue(
   session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE, kind TEXT, due INTEGER NOT NULL,
   id TEXT NOT NULL UNIQUE, status TEXT DEFAULT 'pending', attempts INTEGER DEFAULT 0, episode TEXT,
@@ -101,6 +105,85 @@ CREATE TABLE IF NOT EXISTS cancellation_feedback(
 CREATE INDEX IF NOT EXISTS cancellation_feedback_refund_reason ON cancellation_feedback(outcome,reason_code);
 `);
 
+await db.exec(`
+CREATE TABLE IF NOT EXISTS testimonial_publications(
+  owner TEXT PRIMARY KEY REFERENCES testimonials(session_id) ON DELETE CASCADE,
+  token TEXT NOT NULL UNIQUE, published INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS draft_teasers(
+  session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  id TEXT NOT NULL UNIQUE, content TEXT NOT NULL DEFAULT '{}', duration REAL
+);
+CREATE TABLE IF NOT EXISTS campaign_links(
+  code TEXT PRIMARY KEY, sender TEXT NOT NULL UNIQUE REFERENCES sessions(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS gift_passes(
+  id TEXT PRIMARY KEY, checkout_id TEXT UNIQUE, email TEXT NOT NULL, months INTEGER NOT NULL,
+  amount INTEGER NOT NULL, status TEXT NOT NULL, recipient TEXT UNIQUE REFERENCES sessions(id),
+  expires INTEGER
+);
+CREATE TABLE IF NOT EXISTS reward_identities(
+  identifier TEXT PRIMARY KEY, email TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reward_payment_methods(
+  owner TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, fingerprint TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reward_devices(
+  owner TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, device TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reward_reservations(
+  recipient TEXT NOT NULL, email TEXT NOT NULL, reserved INTEGER NOT NULL,
+  PRIMARY KEY(recipient,email)
+);
+CREATE INDEX IF NOT EXISTS reward_history ON reward_reservations(email,reserved);
+CREATE TABLE IF NOT EXISTS share_clips(
+  code TEXT PRIMARY KEY, sender TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  episode TEXT NOT NULL REFERENCES episodes(id) ON DELETE CASCADE,
+  audio BLOB NOT NULL, first_name TEXT NOT NULL, show_name TEXT NOT NULL, title TEXT NOT NULL,
+  created INTEGER NOT NULL, UNIQUE(sender,episode)
+);
+CREATE TABLE IF NOT EXISTS referral_claims(
+  recipient TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  sender TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  code TEXT NOT NULL, email TEXT NOT NULL UNIQUE, claimed INTEGER NOT NULL,
+  gift_until INTEGER NOT NULL, activated INTEGER
+);
+CREATE INDEX IF NOT EXISTS claims_sender ON referral_claims(sender,activated);
+CREATE TABLE IF NOT EXISTS advocacy_rewards(
+  recipient TEXT NOT NULL REFERENCES referral_claims(recipient) ON DELETE CASCADE,
+  owner TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'pending', due INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(recipient,owner)
+);
+CREATE TABLE IF NOT EXISTS advocacy_mail(
+  recipient TEXT NOT NULL REFERENCES referral_claims(recipient) ON DELETE CASCADE,
+  owner TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'pending', due INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(recipient,owner)
+);
+CREATE TABLE IF NOT EXISTS advocate_preferences(
+  owner TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  voice INTEGER NOT NULL DEFAULT 0, format INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS founding_advocates(
+  owner TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  unlocked INTEGER NOT NULL, monthly_price TEXT, annual_price TEXT, monthly_amount INTEGER NOT NULL DEFAULT 1500, annual_amount INTEGER NOT NULL DEFAULT 12000
+);
+`);
+
+// Count previously issued rewards toward the rolling annual limit.
+await db.exec(`INSERT OR IGNORE INTO reward_reservations(recipient,email,reserved)
+  SELECT r.recipient,lower(CASE WHEN r.owner=c.recipient THEN c.email ELSE
+    (SELECT email FROM orders WHERE session_id=r.owner AND email IS NOT NULL ORDER BY created DESC LIMIT 1) END),c.activated
+  FROM advocacy_rewards r JOIN referral_claims c ON c.recipient=r.recipient
+  WHERE c.activated IS NOT NULL AND r.status IN ('pending','applied')`);
+
+// Preserve access for gifts created before reusable links were introduced.
+await db.exec(`INSERT OR IGNORE INTO referral_claims(recipient,sender,code,email,claimed,gift_until)
+  SELECT recipient,sender,code,email,claimed,claimed+1209600000 FROM referrals
+  WHERE recipient IS NOT NULL AND email IS NOT NULL AND claimed IS NOT NULL`);
+
+
 export async function session(id) {
   return await db.prepare('SELECT * FROM sessions WHERE id=?').get(id);
 }
@@ -115,8 +198,24 @@ export async function setState(s, profile, step) {
   const prior = previous.topics ?? [];
   const reducing = Array.isArray(profile?.topics) && profile.topics.every(id => prior.includes(id));
   const limit = reducing ? Math.max(INITIAL_TOPIC_LIMIT, prior.length) : INITIAL_TOPIC_LIMIT;
-  const options = previous.conceptOptions ?? [];
+  let options = previous.conceptOptions ?? [];
+  // A lost response can leave the browser showing local ideas while the server
+  // has already saved a model response. Rebuild the cards from trusted inputs.
+  const selected = Array.isArray(profile?.concepts) && profile.concepts[0];
+  if (s.step === 'tasteTest' && !previous.concepts?.length && prior.length &&
+      typeof selected === 'string' && selected.startsWith(`fallback-${s.rev}-`)) {
+    options = fallbackTasteConcepts(prior, s.rev);
+  }
   const checked = validateProfile(profile, step === 'tasteTest' || step === 'generate', limit, options);
+  if (checked.alertPhone && !checked.alertConsent && checked.alertPhone !== previous.alertPhone)
+    throw Error('Confirm your consent or clear your mobile number.');
+  if (checked.alertConsent) {
+    const same = previous.alertConsent && checked.alertPhone === previous.alertPhone &&
+      checked.alertChannel === previous.alertChannel;
+    checked.alertConsentAt = same && previous.alertConsentAt ? previous.alertConsentAt : now();
+  }
+  if (JSON.parse(s.attribution).pass && checked.email !== previous.email)
+    throw Error('Use the email address that received your Gift Pass.');
   if (options.length && JSON.stringify(tasteInputs(previous)) !== JSON.stringify(tasteInputs(checked))) {
     checked.concepts = [];
     delete checked.conceptGuide;
@@ -163,8 +262,10 @@ export async function activeOrder(id, order) {
   if (order === undefined) order = await orderFor(id);
   if (order?.status === 'active' && order.expires > Date.now()) return order;
   if (order?.subscription) return null;
-  return (await db.prepare(`SELECT 'gift' AS price_id, email, claimed + 1209600000 AS expires
-    FROM referrals WHERE recipient=? AND claimed + 1209600000>?`).get(id, Date.now())) ?? null;
+  return (await db.prepare(`SELECT 'gift' AS price_id, email, gift_until AS expires
+    FROM referral_claims WHERE recipient=? AND gift_until>?
+    UNION ALL SELECT 'gift',email,expires FROM gift_passes WHERE recipient=? AND status='redeemed' AND expires>?
+    LIMIT 1`).get(id, Date.now(), id, Date.now())) ?? null;
 }
 
 export function publicShow(content) {

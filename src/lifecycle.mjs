@@ -1,12 +1,22 @@
+import { smsEnabled, sendRecoveryText } from './recovery-sms.mjs';
+import { join } from 'node:path';
+import { enhancePrompt, researchProgram, writeProgram } from './program.mjs';
+import { narrate } from './narration.mjs';
+import { rewardLimit, refundDays } from './catalog.mjs';
+import { invitation, shareStats, activateReferral, campaignReferral } from './advocacy.mjs';
 import { armReferrals } from './referral-events.mjs';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { db, hash, activeOrder, currentPreview, orderFor, record, session, transaction } from './store.mjs';
-import { TOPICS } from './editorial.mjs';
+import { db, media, hash, activeOrder, currentPreview, orderFor, record, session, transaction } from './store.mjs';
+import { Temporal } from '@js-temporal/polyfill';
+import { DEFAULT_PROFILE, TOPICS, LIBRARY_TOPIC_LIMIT, validateProfile } from './editorial.mjs';
 import { makeClip, learningCard } from './clips.mjs';
 
 export const day = 86_400_000;
 const hour = day / 24;
 const origin = process.env.APP_ORIGIN ? new URL(process.env.APP_ORIGIN).origin : '';
+const previewOrigin = origin || (process.env.VERCEL_ENV === 'production' ? 'https://podforme.com' : '');
+export const previewEmail = !!(previewOrigin.startsWith('https://') && process.env.RESEND_API_KEY &&
+  process.env.RESEND_FROM && process.env.PODFORME_MOBILE_TEST !== '1');
 export const enabled = !!(process.env.LIFECYCLE_EMAILS === '1' && process.env.RESEND_API_KEY &&
   process.env.RESEND_FROM && origin.startsWith('https://') && !process.env.VERCEL &&
   process.env.PODFORME_MOBILE_TEST !== '1');
@@ -14,6 +24,7 @@ const getDelivery = db.prepare('SELECT * FROM delivery WHERE session_id=?');
 const episodeById = db.prepare("SELECT * FROM episodes WHERE id=? AND session_id=? AND status='ready'");
 const next = db.prepare("SELECT * FROM mail_queue WHERE status='pending' ORDER BY due LIMIT 1");
 const draft = new Set(['saved', 'teaser', 'resume']);
+const recoverySchedule = [['saved', hour], ['teaser', day], ['resume', 3 * day]];
 const random = () => randomBytes(32).toString('hex');
 export const escape = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;')
   .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
@@ -27,18 +38,55 @@ async function queue(id, kind, due, episode = null) {
 export async function captureDraft(s, optedIn) {
   if (!enabled) return;
   const { email } = JSON.parse(s.profile);
-  if (!email || await getDelivery.get(s.id)) return;
-  await db.prepare('INSERT INTO delivery(session_id,email,opted_in) VALUES(?,?,?)')
-    .run(s.id, email, Number(optedIn));
-  if (!optedIn) return;
+  const existing = await getDelivery.get(s.id);
+  if (!email) {
+    if (existing && !existing.delivered_at) {
+      await db.prepare('UPDATE delivery SET opted_in=0,stopped=1 WHERE session_id=?').run(s.id);
+      await stopDraft(s.id);
+      await db.prepare('DELETE FROM recovery_sms WHERE session_id=?').run(s.id);
+    }
+    return;
+  }
+  if (existing?.delivered_at) return;
+  if (existing) {
+    if (existing.email !== email) {
+      await db.prepare('DELETE FROM recovery_sms WHERE session_id=?').run(s.id);
+      await db.prepare("DELETE FROM mail_queue WHERE session_id=? AND kind LIKE 'sms-%' AND status='pending'").run(s.id);
+    }
+    await db.prepare('UPDATE delivery SET email=?,opted_in=?,stopped=? WHERE session_id=?')
+      .run(email, Number(optedIn), Number(!optedIn), s.id);
+    if (!optedIn) return stopDraft(s.id, false);
+    if (existing.opted_in) return;
+  } else {
+    await db.prepare('INSERT INTO delivery(session_id,email,opted_in) VALUES(?,?,?)')
+      .run(s.id, email, Number(optedIn));
+    if (!optedIn) return;
+  }
   const start = Date.now();
-  await queue(s.id, 'saved', start + 30 * 60_000);
-  await queue(s.id, 'teaser', start + day);
-  await queue(s.id, 'resume', start + 3 * day);
+  for (const [kind, delay] of recoverySchedule) {
+    await queue(s.id, kind, start + delay);
+    await db.prepare("UPDATE mail_queue SET status='pending',due=? WHERE session_id=? AND kind=? AND status='skipped'")
+      .run(start + delay, s.id, kind);
+  }
 }
 
-export async function stopDraft(id) {
-  await db.prepare("UPDATE mail_queue SET status='skipped' WHERE session_id=? AND kind IN ('saved','teaser','resume') AND status='pending'").run(id);
+export async function scheduleRecoveryTexts(s, phone) {
+  const delivery = await getDelivery.get(s.id);
+  if (!enabled || !smsEnabled || !delivery || delivery.delivered_at || await activeOrder(s.id))
+    throw Error('This show is no longer eligible for reminders.');
+  const now = Date.now();
+  await db.prepare('INSERT OR REPLACE INTO recovery_sms VALUES(?,?,?)').run(s.id, phone, now);
+  for (const [kind, delay] of recoverySchedule) {
+    const deadline = await db.prepare('SELECT due,status FROM mail_queue WHERE session_id=? AND kind=?').get(s.id, kind);
+    if (deadline?.status === 'sent') continue;
+    const due = deadline?.status === 'pending' ? deadline.due : now + delay;
+    await queue(s.id, 'sms-' + kind, due);
+  }
+}
+
+export async function stopDraft(id, includeSms = true) {
+  await db.prepare(`UPDATE mail_queue SET status='skipped' WHERE session_id=? AND status='pending'
+    AND (kind IN ('saved','teaser','resume') OR (? AND kind LIKE 'sms-%'))`).run(id, Number(includeSms));
 }
 
 export async function episodeReady(s, episode, adaptation) {
@@ -88,13 +136,13 @@ export async function listen(episode, played) {
   await db.prepare(`INSERT INTO listening(episode_id,opened,seconds) VALUES(?,?,?)
     ON CONFLICT(episode_id) DO UPDATE SET opened=coalesce(opened,excluded.opened),
     seconds=min(?,seconds+excluded.seconds)`).run(episode.id, Date.now(), Math.min(played, episode.duration), episode.duration);
-  if (enabled) await checkReview(episode.session_id);
+  await engagementChanged(episode.session_id);
 }
 
 export async function rateEpisode(s, episode, value) {
   await db.prepare('UPDATE episodes SET feedback=? WHERE id=?').run(value, episode.id);
   await record(s, 'feedback_submitted', { value });
-  if (enabled && value === 'more') await checkReview(s.id);
+  if (value === 'more') await engagementChanged(s.id, episode.id);
 }
 
 export async function stats(id) {
@@ -109,7 +157,28 @@ async function issueLink(job, kind, episode = null, lifetime = 7 * day) {
   const token = createHmac('sha256', process.env.RESEND_API_KEY).update(job.id + ':' + kind).digest('hex')
     .slice(0, kind === 'note' ? 48 : 64);
   await db.prepare('INSERT OR IGNORE INTO mail_links VALUES(?,?,?,?,?)').run(hash(token), id, kind, episode, Date.now() + lifetime);
-  return origin + '/listen/' + token;
+  return (kind === 'preview' ? previewOrigin : origin) + '/listen/' + token;
+}
+
+// Send only the requested preview. Marketing follow-ups have their own opt-in.
+export async function sendPreviewBackup(s, previewId) {
+  const { email } = JSON.parse(s.profile);
+  if (!previewEmail || !email) return;
+  const link = await issueLink({ id: previewId, session_id: s.id }, 'preview', previewId);
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    signal: AbortSignal.timeout(10000),
+    headers: {
+      authorization: 'Bearer ' + process.env.RESEND_API_KEY,
+      'content-type': 'application/json',
+      'idempotency-key': 'podforme-preview-' + previewId,
+    },
+    body: JSON.stringify({
+      from: process.env.RESEND_FROM, to: [email], subject: 'Your PodForMe Episode 1 preview',
+      text: 'Listen to your personalized preview here. This private link expires in seven days.\n\n' + link,
+    }),
+  });
+  if (!response.ok) throw Error('Preview email unavailable.');
 }
 
 export async function getLink(token) {
@@ -121,37 +190,98 @@ export async function referral(id) {
   return await db.prepare('SELECT * FROM referrals WHERE sender=?').get(id);
 }
 
+export async function queuePass(pass) {
+  const id = random();
+  const time = new Date().toISOString();
+  await db.prepare(`INSERT INTO sessions(id,created,updated,profile,step,variant,attribution)
+    VALUES(?,?,?,?,'motivation','A',?)`).run(id, time, time,
+    JSON.stringify({ ...DEFAULT_PROFILE, email: pass.email }), JSON.stringify({ pass: pass.id }));
+  await db.prepare('INSERT INTO delivery(session_id,email,opted_in) VALUES(?,?,0)').run(id, pass.email);
+  await queue(id, 'pass', Date.now());
+}
+
+export async function passFor(s) {
+  const { pass } = JSON.parse(s.attribution);
+  if (!pass || await orderFor(s.id)) return;
+  return db.prepare("SELECT * FROM gift_passes WHERE id=? AND status='paid' AND email=?")
+    .get(pass, JSON.parse(s.profile).email);
+}
+
 export async function giftFor(s) {
   if (!enabled || await orderFor(s.id) || await activeOrder(s.id)) return;
+  const pass = await passFor(s);
+  if (pass) return { pass, months: pass.months };
   const { ref } = JSON.parse(s.attribution);
-  const gift = await db.prepare('SELECT * FROM referrals WHERE code=? AND claimed IS NULL').get(ref);
-  if (!gift || !(await activeOrder(gift.sender))?.subscription) return;
+  if (!ref) return;
+  const gift = await invitation(ref);
+  if (!gift || gift.sender === s.id || !(await activeOrder(gift.sender))?.subscription) return;
   const { email } = JSON.parse(s.profile);
-  if (!email || await db.prepare('SELECT 1 FROM orders WHERE email=? UNION SELECT 1 FROM referrals WHERE email=?').get(email, email)) return;
+  const sender = await activeOrder(gift.sender);
+  if (!email || email === sender.email?.toLowerCase() || await db.prepare(
+    'SELECT 1 FROM orders WHERE lower(email)=lower(?) UNION SELECT 1 FROM referral_claims WHERE lower(email)=lower(?)'
+  ).get(email, email)) return;
   return gift;
 }
 
 export async function inviteGift(s) {
   if (!await giftFor(s)) throw Error('This gift is no longer available.');
+  const email = JSON.parse(s.profile).email;
+  await db.prepare('INSERT OR IGNORE INTO delivery(session_id,email,opted_in) VALUES(?,?,0)').run(s.id, email);
   await queue(s.id, 'gift', Date.now());
   return { sent: true };
 }
 
-export async function redeemGift(s) {
+export async function redeemGift(s, device) {
   const gift = await giftFor(s);
   if (!gift) throw Error('This gift is no longer available.');
   const { email } = JSON.parse(s.profile);
-  await db.prepare('UPDATE referrals SET recipient=?,claimed=?,email=? WHERE code=?').run(s.id, Date.now(), email, gift.code);
+  const now = Date.now();
+  if (gift.pass) {
+    const expires = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO('UTC')
+      .add({ months: gift.months }).epochMilliseconds;
+    const updated = await db.prepare("UPDATE gift_passes SET status='redeemed',recipient=?,expires=? WHERE id=? AND status='paid'")
+      .run(s.id, expires, gift.pass.id);
+    if (!updated.changes) throw Error('This Gift Pass has already been redeemed.');
+    await stopDraft(s.id);
+    return;
+  }
+  if (device) await db.prepare('INSERT INTO reward_devices(owner,device) VALUES(?,?)').run(s.id, hash(device));
+  await db.prepare('INSERT INTO referral_claims(recipient,sender,code,email,claimed,gift_until) VALUES(?,?,?,?,?,?)')
+    .run(s.id, gift.sender, gift.code, email, now, now + 14 * day);
+  await db.prepare('UPDATE referrals SET recipient=?,claimed=?,email=? WHERE code=? AND claimed IS NULL')
+    .run(s.id, now, email, gift.code);
   await stopDraft(s.id);
   await record(s, 'gift_redeemed', { share_id: hash(gift.code), source_product: 'podforme' }, 'server');
   db.afterCommit(armReferrals);
   await record(await session(gift.sender), 'gift_accepted', {}, 'server');
 }
 
+export async function engagementChanged(id, usefulEpisode = null) {
+  await activateReferral(id);
+  if (!enabled) return;
+  await checkReview(id);
+  const delivery = await getDelivery.get(id);
+  const order = await activeOrder(id);
+  if (order?.subscription && delivery?.opted_in && !delivery.stopped && delivery.delivered_at &&
+      Date.now() < delivery.delivered_at + 8 * day) {
+    const stats = await shareStats(id);
+    if (stats.used >= stats.limit || (stats.finished < 3 && stats.useful < 2) || !stats.useful) return;
+    await queue(id, 'referral', Math.max(Date.now(), delivery.delivered_at + 7 * day), usefulEpisode);
+    if (usefulEpisode) await db.prepare("UPDATE mail_queue SET episode=? WHERE session_id=? AND kind='referral' AND status='pending'")
+      .run(usefulEpisode, id);
+  }
+}
+
 async function eligible(job, s, delivery) {
   if (!delivery || !s) return false;
   const order = await activeOrder(s.id);
-  if (job.kind === 'gift') return !!await giftFor(s);
+  if (job.kind === 'pass') return !!await passFor(s);
+  if (job.kind === 'gift') return delivery.email === JSON.parse(s.profile).email && !!await giftFor(s);
+  if (job.kind.startsWith('sms-')) {
+    const consent = await db.prepare('SELECT 1 FROM recovery_sms WHERE session_id=?').get(s.id);
+    return smsEnabled && !!consent && !order && !(await orderFor(s.id))?.subscription &&
+      !await db.prepare("SELECT 1 FROM orders WHERE email=? AND status='active' AND expires>?").get(delivery.email, Date.now());
+  }
   if (draft.has(job.kind)) return delivery.opted_in && !delivery.stopped && !order && !(await orderFor(s.id))?.subscription &&
     !await db.prepare("SELECT 1 FROM orders WHERE email=? AND status='active' AND expires>?").get(delivery.email, Date.now());
   if (!order || order.email !== delivery.email) return false;
@@ -165,6 +295,11 @@ async function eligible(job, s, delivery) {
     const { finished, useful } = await stats(s.id);
     return Date.now() < delivery.delivered_at + 8 * day && (finished >= 2 || useful >= 2);
   }
+  if (job.kind === 'referral') {
+    const stats = await shareStats(s.id);
+    return !!order.subscription && stats.eligible && stats.useful > 0 && stats.used < stats.limit &&
+      Date.now() < delivery.delivered_at + 8 * day;
+  }
   if (job.kind === 'annual') return !!order.subscription && !order.cancel_at && Date.now() < delivery.delivered_at + 31 * day;
   if (job.kind === 'card') return !!order.subscription;
   if (job.kind === 'adaptation') return Date.now() < delivery.delivered_at + 4 * day;
@@ -175,43 +310,79 @@ function attachment(filename, bytes) {
   return { filename, content: Buffer.from(bytes).toString('base64') };
 }
 
+async function draftTeaser(s, preview) {
+  if (preview?.status === 'ready' && preview.duration >= 30) return preview;
+  const saved = JSON.parse(s.profile);
+  const guide = saved.conceptGuide ?? (saved.concepts ?? []).map(id => ({ id, format: id }));
+  const profile = validateProfile(saved, true, LIBRARY_TOPIC_LIMIT, guide);
+  await db.prepare('INSERT OR IGNORE INTO draft_teasers(session_id,id) VALUES(?,?)').run(s.id, randomUUID());
+  const draft = await db.prepare('SELECT * FROM draft_teasers WHERE session_id=?').get(s.id);
+  if (draft.duration >= 30) return draft;
+  const key = process.env.OPENAI_API_KEY;
+  const plan = await enhancePrompt(key, profile, null);
+  const research = await researchProgram(key, plan, null);
+  const content = await writeProgram(key, plan, research, null);
+  const duration = await narrate(key, content.script, join(media, draft.id + '.mp3'), null, { id: draft.id, session_id: s.id });
+  await db.prepare('UPDATE draft_teasers SET content=?,duration=? WHERE session_id=?')
+    .run(JSON.stringify(content), duration, s.id);
+  return { ...draft, content: JSON.stringify(content), duration };
+}
+
 async function compose(job, s, delivery) {
   const profile = JSON.parse(s.profile);
   const preview = await currentPreview(s);
-  const show = JSON.parse(preview.content);
+  const show = preview ? JSON.parse(preview.content) : {};
   const episode = job.episode && await episodeById.get(job.episode, s.id);
   const title = episode && JSON.parse(episode.content).title;
   const link = (kind, id = job.episode, lifetime) => issueLink(job, kind, id, lifetime);
   const lines = [];
   const actions = [];
+  const topic = TOPICS.find(t => t.id === profile.topics[0])?.label || 'Your show';
   const attachments = [];
   let subject, reply_to;
+  if (job.kind.startsWith('sms-')) {
+    const { phone } = await db.prepare('SELECT phone FROM recovery_sms WHERE session_id=?').get(s.id);
+    const phrases = { 'sms-saved': 'Episode 1 is saved.', 'sms-teaser': 'Your preview is ready.', 'sms-resume': 'Take one more listen.' };
+    if (job.kind === 'sms-teaser' && preview?.status !== 'ready') phrases[job.kind] = 'Your outline is saved.';
+    return { phone, text: 'PodForMe · ' + topic + ' ' + phrases[job.kind] + ' ' + await link('resume') };
+  }
   switch (job.kind) {
     case 'saved': {
-      const topic = TOPICS.find(t => t.id === profile.topics[0])?.label || 'your show';
-      subject = 'Your draft outline for ' + topic + ' is saved';
-      lines.push('Your draft is saved. Pick up where you left off whenever you’re ready.');
+      subject = 'Your ' + topic + ' Episode 1 is saved';
+      lines.push(preview?.status === 'ready' && show.episodes?.[0] ? 'Listen to “' + show.episodes[0].title + '” and review your show.'
+        : 'Your outline is saved. Pick up where you left off whenever you’re ready.');
       actions.push(['Resume my show', await link('resume')]);
       break;
     }
     case 'teaser': {
-      if (preview.status !== 'ready' || preview.duration < 30) return;
-      const excerpts = show.script.match(/[^.!?]+[.!?]+|[^.!?]+$/g)?.map(t => t.trim()).filter(Boolean) || [];
+      const teaser = await draftTeaser(s, preview);
+      const teaserShow = JSON.parse(teaser.content);
+      const excerpts = teaserShow.script.match(/[^.!?]+[.!?]+|[^.!?]+$/g)?.map(t => t.trim()).filter(Boolean) || [];
       if (excerpts.length < 3) return;
-      subject = 'A first listen to ' + show.name;
+      subject = 'Your ' + topic + ' preview is ready';
       lines.push('You asked “' + profile.focusPrompt + '”', ...excerpts.slice(0, 3).map(line => '• ' + line));
-      attachments.push(attachment('preview.mp3', await makeClip(preview, 30)));
+      attachments.push(attachment('preview.mp3', await makeClip({ ...teaser, session_id: s.id }, 30)));
       actions.push(['Hear the full preview', await link('resume')]);
       break;
     }
     case 'resume':
-      subject = 'Your first listen is free';
-      lines.push('Hear your personalized preview before you decide. Your subscription includes a 14-day refund guarantee.');
+      subject = 'One more listen to your ' + topic + ' show';
+      lines.push('Hear your personalized preview before you decide. Your subscription includes a ' + refundDays + '-day refund guarantee.');
+
       actions.push(['Resume my show', await link('resume')]);
       break;
+    case 'pass': {
+      const pass = await passFor(s);
+      subject = 'You received a ' + pass.months + '-month PodForMe Gift Pass';
+      lines.push('Build a daily show around what you want to learn. Your pass starts when you activate your show. No card or automatic renewal.');
+      actions.push(['Build my show', await link('pass', null, 365 * day)]);
+      break;
+    }
     case 'gift':
-      subject = 'Claim your free 14-day show';
-      lines.push('Confirm your email to start your custom show. No card required. Your gift ends after 14 days.');
+      const pass = await passFor(s);
+      subject = pass ? 'Activate your Gift Pass' : 'Claim your free 14-day show';
+      lines.push('Confirm your email to start your custom show. No card required. Your gift ends after ' +
+        (pass ? pass.months + ' months.' : '14 days.'));
       actions.push(['Start my free show', await link('gift', null, day)]);
       break;
     case 'welcome':
@@ -249,8 +420,8 @@ async function compose(job, s, delivery) {
     }
     case 'card': {
       const useful = await db.prepare("SELECT * FROM episodes WHERE session_id=? AND feedback='more' AND status='ready' AND duration>=20 ORDER BY day DESC LIMIT 1").get(s.id);
-      if (!useful || !(await activeOrder(s.id)).subscription) return;
-      const ref = await referral(s.id);
+      if (!useful || !(await activeOrder(s.id)).subscription || !(await shareStats(s.id)).eligible) return;
+      const ref = await campaignReferral(s.id);
       let card = await db.prepare('SELECT image,video FROM learning_cards WHERE session_id=?').get(s.id);
       if (!card) {
         card = await learningCard(useful, origin + '/start?ref=' + ref.code);
@@ -264,18 +435,33 @@ async function compose(job, s, delivery) {
       actions.push(['Preview and share', await link('share', null, 90 * day)]);
       break;
     }
+    case 'referral': {
+      const useful = episode?.feedback === 'more' ? episode : await db.prepare(
+        "SELECT * FROM episodes WHERE session_id=? AND feedback='more' AND status='ready' ORDER BY day DESC LIMIT 1"
+      ).get(s.id);
+      if (!useful) return;
+      subject = 'Gift 14 days of PodForMe';
+      lines.push('Know someone wrestling with the same topic? Share a 30-second clip from “' + JSON.parse(useful.content).title + '”, which you marked Useful.',
+        'When they finish two episodes or become a paying subscriber, you both get a free month at the same standard rate.',
+        'Limit of ' + rewardLimit + ' free months per year. Unique email and verified device or payment method required.');
+      actions.push(['Share clip & gift 14 days', await link('referral', useful.id, 7 * day)]);
+      break;
+    }
     case 'annual': {
       const { seconds, played } = await stats(s.id);
       if (!played && (await activeOrder(s.id)).price_id === process.env.STRIPE_ANNUAL_PRICE_ID) return;
-      subject = 'Your listening recap and a gift for a friend';
+      subject = 'Your listening recap';
       const time = seconds >= 3600 ? (seconds / 3600).toFixed(1) + ' hours' : Math.max(1, Math.round(seconds / 60)) + ' minutes';
       if (played) lines.push('You listened to ' + played + ' episode' + (played === 1 ? '' : 's') + ' for ' + time + ' in the web player.');
       if (played && process.env.STRIPE_ANNUAL_PRICE_ID && (await activeOrder(s.id)).price_id !== process.env.STRIPE_ANNUAL_PRICE_ID)
         actions.push(['Switch to annual billing', await link('annual')]);
-      const gift = await referral(s.id);
-      if (!gift.claimed) {
-        lines.push('Forward this link to a friend. The first person to activate it gets a custom show for 14 days.');
-        actions.push(['Give a friend a free 14-day show', origin + '/start?utm_source=gift&ref=' + gift.code]);
+      const sharing = await shareStats(s.id);
+      if (sharing.eligible && sharing.used < sharing.limit && (await activeOrder(s.id)).subscription) {
+        const useful = await db.prepare("SELECT 1 FROM episodes WHERE session_id=? AND feedback='more' AND status='ready'").get(s.id);
+        if (useful) {
+          lines.push('Give a friend a free 14-day custom show. Share a clip from an episode you liked. Limit of ' + rewardLimit + ' free months a year.');
+          actions.push(['Share clip & gift 14 days', await link('referral', null, 7 * day)]);
+        }
       }
       if (!actions.length) return;
       if (!played) subject = 'A free 14-day show for a friend';
@@ -283,6 +469,9 @@ async function compose(job, s, delivery) {
     }
   }
   if (!subject) return;
+  if (job.kind === 'pass' || job.kind === 'gift')
+    return { from: process.env.RESEND_FROM, to: [delivery.email], subject,
+      text: [...lines, ...actions.map(([label, url]) => label + '\n' + url)].join('\n\n') };
   const unsubscribe = await link('stop', null, 366 * day);
   const text = [...lines, ...actions.map(([label, url]) => label + '\n' + url), 'Stop follow-ups\n' + unsubscribe].join('\n\n');
   const html = [...lines.map(line => '<p>' + escape(line) + '</p>'),
@@ -297,12 +486,24 @@ async function compose(job, s, delivery) {
 let timer;
 let running = false;
 let nextSend = 0;
+// Poll at least once a minute so a missed wake-up or transient database failure
+// cannot strand pending email jobs while the app server remains running.
+const mailPollInterval = 60_000;
+function wakeMail() {
+  void deliverDue().catch(() => {
+    console.error('Lifecycle email task could not access the queue; retrying.');
+    clearTimeout(timer);
+    timer = setTimeout(wakeMail, mailPollInterval);
+    timer.unref();
+  });
+}
+
 export async function armMail() {
   if (!enabled || running) return;
   const job = await next.get();
   clearTimeout(timer);
-  if (!job) return;
-  timer = setTimeout(() => void deliverDue(), Math.min(2 ** 31 - 1, Math.max(0, job.due - Date.now(), nextSend - Date.now())));
+  const delay = job ? Math.max(0, job.due - Date.now(), nextSend - Date.now()) : mailPollInterval;
+  timer = setTimeout(wakeMail, Math.min(mailPollInterval, delay));
   timer.unref();
 }
 
@@ -321,6 +522,11 @@ export async function deliverDue() {
       const message = await compose(job, s, delivery);
       if (!message || !await eligible(job, s, await getDelivery.get(s.id))) return await update('skipped');
       nextSend = Date.now() + 550;
+      if (job.kind.startsWith('sms-')) {
+        await sendRecoveryText(message.phone, message.text);
+        await update('sent');
+        return;
+      }
       const response = await fetch('https://api.resend.com/emails', {
         method: 'POST', signal: AbortSignal.timeout(15_000),
         headers: { authorization: 'Bearer ' + process.env.RESEND_API_KEY, 'content-type': 'application/json',
@@ -336,7 +542,7 @@ export async function deliverDue() {
         await record(s, 'lifecycle_email_sent', { kind: job.kind }, 'server');
       });
     } catch {
-      if (job.attempts >= 4) await update('failed');
+      if (job.kind.startsWith('sms-') || job.attempts >= 4) await update('failed');
       else await db.prepare('UPDATE mail_queue SET attempts=attempts+1,due=? WHERE id=?').run(now + 60_000 * 2 ** job.attempts, job.id);
     }
   } finally {

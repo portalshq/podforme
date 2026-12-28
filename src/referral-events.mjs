@@ -13,9 +13,29 @@ await db.exec(`
   CREATE TRIGGER IF NOT EXISTS referral_event AFTER INSERT ON events
     WHEN NEW.name IN ('custom.referral_arrived','custom.gift_redeemed','custom.referral_converted')
     BEGIN INSERT INTO referral_outbox(event_id,due) VALUES(NEW.id,unixepoch()*1000); END;
+  CREATE TRIGGER IF NOT EXISTS referral_activation_event AFTER INSERT ON events
+    WHEN NEW.name = 'custom.referral_activated'
+    BEGIN INSERT INTO referral_outbox(event_id,due) VALUES(NEW.id,unixepoch()*1000); END;
 `);
 
-const next = db.prepare(`SELECT e.id,e.name,e.occurred,e.properties,o.due,o.attempts
+export async function findShare(code) {
+  return await db.prepare(`SELECT c.*, e.content FROM share_clips c JOIN episodes e ON e.id=c.episode
+    WHERE c.code=?`).get(code);
+}
+
+export function sourceAttribution(clip) {
+  const sources = JSON.parse(clip.content).sources;
+  if (!Array.isArray(sources)) return {};
+  const source = sources.find(item => item?.portals_channel_id || item?.portals_creator_id);
+  const attribution = {};
+  for (const key of ['portals_channel_id', 'portals_creator_id']) {
+    if (typeof source?.[key] === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(source[key]))
+      attribution[key] = source[key];
+  }
+  return attribution;
+}
+
+const next = db.prepare(`SELECT e.id,e.name,e.occurred,e.properties,o.due,o.attempts,s.attribution
   FROM referral_outbox o JOIN events e ON e.id=o.event_id JOIN sessions s ON s.id=e.session_id
   WHERE o.status='pending' AND s.consent=1 ORDER BY o.due LIMIT 1`);
 let timer;
@@ -36,12 +56,15 @@ async function sendReferral() {
   running = true;
   try {
     const { funnel_session_id, share_id } = JSON.parse(event.properties);
+    const ref = JSON.parse(event.attribution).ref;
+    const clip = ref && await findShare(ref);
+    const attribution = clip ? sourceAttribution(clip) : {};
     const response = await fetch('https://api.segment.io/v1/track', {
       method: 'POST', signal: AbortSignal.timeout(10_000),
       headers: { authorization: 'Basic ' + Buffer.from(key + ':').toString('base64'), 'content-type': 'application/json' },
       body: JSON.stringify({
         messageId: event.id, event: event.name, timestamp: event.occurred, anonymousId: funnel_session_id,
-        properties: { share_id, portals_event_id: event.id, portals_app_id: 'podforme',
+        properties: { share_id, ...attribution, portals_event_id: event.id, portals_app_id: 'podforme',
           portals_tenant_id: tenant, portals_schema_version: 1, portals_provenance: 'server' },
       }),
     });

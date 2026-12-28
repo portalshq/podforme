@@ -23,17 +23,25 @@ export default {
         const { handleRequest } = await import('./src/server.mjs');
         const { schedule } = await import('./src/jobs.mjs');
         const { armMail } = await import('./src/lifecycle.mjs');
+        const { armAdvocacy } = await import('./src/advocacy.mjs');
+        const { armReferrals } = await import('./src/referral-events.mjs');
         server.middlewares.use((req, res, next) => {
           const path = (req.url || '').split('?')[0];
           if (path === '/api' || path.startsWith('/api/') || path === '/sample' ||
-              path.startsWith('/listen/') || path.startsWith('/stack/')) {
+              path.startsWith('/listen/') || path.startsWith('/stack/') ||
+              path.startsWith('/c/') || path === '/wall' || path.startsWith('/wall/')) {
             void handleRequest(req, res);
             return;
           }
           next();
         });
-        schedule();
-        armMail();
+        // The app server starts these tasks itself when Vite runs as middleware.
+        if (!server.config.server.middlewareMode) {
+          await schedule();
+          await armMail();
+          await armReferrals();
+          await armAdvocacy();
+        }
       },
     },
     {

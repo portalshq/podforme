@@ -69,7 +69,7 @@ function describeTaste(profile) {
   return {
     goal: byId(GOALS, profile.goal).label,
     interests: profile.topics.map((id) => byId(TOPICS, id).label),
-    obstacles: profile.frustrations.map((id) => byId(FRUSTRATIONS, id).label),
+    obstacles: profile.frustrations.map((id) => byId(FRUSTRATIONS, id)?.label).filter(Boolean),
     depth: byId(DEPTHS, profile.depth).label,
     style: byId(STYLES, profile.style).label,
     practical: byId(PRACTICALITY, profile.practical).label,
@@ -97,9 +97,10 @@ No sound cues, markup or links in the spoken script.`;
 const vertex = process.env.EDITORIAL_PROVIDER === 'vertex';
 const googleToken = vertex ? googleCloudTokenProvider() : null;
 
-async function vertexResponse(system, input, options) {
+const defaultVertexModel = 'gemini-3.8-flash';
+
+async function vertexResponse(system, input, options, model = process.env.VERTEX_MODEL || defaultVertexModel) {
   const project = process.env.GOOGLE_CLOUD_PROJECT;
-  const model = process.env.VERTEX_MODEL || 'gemini-3.8-flash';
   const url = 'https://aiplatform.googleapis.com/v1/projects/' + project +
     '/locations/global/publishers/google/models/' + model + ':generateContent';
   const result = await fetch(url, {
@@ -115,16 +116,20 @@ async function vertexResponse(system, input, options) {
       ...(options.research ? { tools: [{ googleSearch: {} }] } : {}),
       generationConfig: {
         maxOutputTokens: (options.limit || 2400) + 1500,
-        thinkingConfig: { thinkingLevel: 'LOW' },
+        thinkingConfig: model.startsWith('gemini-2.5')
+          ? { thinkingBudget: 1024 }
+          : { thinkingLevel: 'LOW' },
         ...(options.schema ? {
           responseMimeType: 'application/json',
           responseJsonSchema: z.toJSONSchema(options.schema, { target: 'draft-7' }),
         } : {}),
       },
     }),
-    signal: AbortSignal.timeout(120000),
+    signal: options.signal ?? AbortSignal.timeout(120000),
   });
-  if (!result.ok) throw Error('Vertex editorial request failed (' + result.status + ').');
+  if (result.status === 404 && model !== defaultVertexModel)
+    return vertexResponse(system, input, options, defaultVertexModel);
+  if (!result.ok) throw Object.assign(Error('Vertex editorial request failed.'), { status: result.status });
   const candidate = (await result.json()).candidates?.[0];
   const text = candidate?.content?.parts?.filter(part => !part.thought).map(part => part.text).join('');
   if (candidate?.finishReason !== 'STOP' || !text) throw Error('The editorial pass was incomplete.');
@@ -161,9 +166,9 @@ async function response(key, name, system, input, options = {}) {
           }
         : {}),
     }),
-    signal: AbortSignal.timeout(120000),
+    signal: options.signal ?? AbortSignal.timeout(120000),
   });
-  if (!request.ok) throw Error('The editorial service is temporarily unavailable.');
+  if (!request.ok) throw Object.assign(Error('The editorial service is temporarily unavailable.'), { status: request.status });
   const result = await request.json();
   const output = result.output?.filter((item) => item.type === 'message').flatMap((item) => item.content);
   const body = output?.find((item) => item.type === 'output_text');
@@ -198,7 +203,7 @@ const tasteInstructions = `Pitch ${TASTE_TEST_SIZE} different podcast episodes f
     Pick a different cover for each episode.
     Return only the requested JSON.`;
 
-async function localTasteTest(model, listener) {
+async function localTasteTest(model, listener, signal) {
   const directory = await mkdtemp(join(tmpdir(), 'podforme-taste-'));
   const input = join(directory, 'listener.json');
   try {
@@ -209,7 +214,7 @@ async function localTasteTest(model, listener) {
       '--conversation', '--single-turn', '--no-escape', '--system-prompt', tasteInstructions, '--file', input,
       '--json-schema', JSON.stringify(z.toJSONSchema(tasteTest)), '--ctx-size', '2048', '--predict', '900',
       '--repeat-penalty', '1.08', '--repeat-last-n', '256', '--temp', '0.7', '--no-warmup',
-    ], { timeout: 60000 });
+    ], { signal, killSignal: 'SIGKILL' });
     return tasteTest.parse(JSON.parse(stdout.replace(/\s*\[end of text\]\s*$/, '')));
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -240,16 +245,17 @@ function checkTasteConcepts(concepts, focusPrompt) {
   });
 }
 
-export async function generateTasteConcepts(profile) {
+export async function generateTasteConcepts(profile, signal) {
   const key = process.env.OPENAI_API_KEY;
   const model = process.env.PODFORME_TASTE_MODEL;
   const listener = describeTaste(profile);
   if (vertex ? !process.env.GOOGLE_CLOUD_PROJECT : !key && !model)
     throw Error('The editorial service is temporarily unavailable.');
   for (let attempt = 0; attempt < 2; attempt++) {
+    signal.throwIfAborted();
     const { concepts } = !vertex && !key
-      ? await localTasteTest(model, listener)
-      : await response(key, 'taste_test', tasteInstructions, listener, { schema: tasteTest, limit: 3200 });
+      ? await localTasteTest(model, listener, signal)
+      : await response(key, 'taste_test', tasteInstructions, listener, { schema: tasteTest, limit: 900, signal });
     if (checkTasteConcepts(concepts, profile.focusPrompt)) return concepts;
   }
   throw Error('The episode ideas were incomplete.');
@@ -302,8 +308,8 @@ export async function writeProgram(key, plan, research, context) {
     the first episode. Otherwise honor the selected episode idea and include a fresh, specific, well-sourced story.
     Use the exact episode title and topic labels for a planned episode. Use past feedback to shape the narrative.
     If the listener changed interests, use the new list for the next story and pick a subject they have yet to hear.
-    Open with your strongest standalone insight in about 45 spoken words. It should work as a short audio
-    highlight, without greetings or an introduction. Keep the show’s voice consistent, use the evidence throughout
+    Open with your strongest standalone insight. Make the first 30 seconds a self-contained takeaway
+    suitable for sharing, without greetings or an introduction. Keep the show’s voice consistent, use the evidence throughout
     and deliver a clear payoff.`
     : `Deliver a concise show name, a vivid two-sentence description, one photographic cover for the whole show and five unique, compelling episode titles.
     Each title should promise a distinct real discovery, not a category or a generic lesson.
@@ -320,6 +326,8 @@ export async function writeProgram(key, plan, research, context) {
     Give each episode one main subject. Add a second only if it helps explain the story. Never force a connection.
     Use the exact interest labels supplied for episode topics. Use the listener's chosen examples to guide
     the format and angle. Vary the approach across episodes and adapt it to their current interests and feedback.
+    If context.foundingFormat is present, use its named editorial format and follow its instructions.
+    Keep the spoken script natural.
     If context.adaptation is present, follow its direction. For Useful, develop a detailed, evidence-backed case
     study that extends the previous angle. For Skip, avoid the previous angle and use a different example.
     For a weekend deep-dive, include an extended case study, opposing interpretations and a practical experiment.

@@ -1,3 +1,4 @@
+import { formatMoney, planCards, planTerms, planPrices } from './pricing.js';
 import {
   artwork,
   esc,
@@ -13,20 +14,22 @@ import {
   switcherPreview,
   switcherEpisode,
 } from './episodes.js';
-import { listener, topicLabels } from './listener.js';
+import { giftCard, listener, topicLabels } from './listener.js';
 import { confirmationContent, confirmationReply } from './confirmation.js';
 import { icons } from './icons.js';
 import {
-  FUNNEL_STEPS as funnel,
-  PROGRESS_STEPS,
+  FUNNEL_STEPS,
   PROMPT_MIN_LENGTH,
   PROMPT_MAX_LENGTH,
   TASTE_SELECTION_LIMIT,
+  TASTE_TEST_SIZE,
+  fallbackTasteConcepts,
   DEFAULT_PROFILE,
   INITIAL_TOPIC_LIMIT,
   LIBRARY_TOPIC_LIMIT,
   deviceTimeZone,
   isValidEmail,
+  // isValidPhone,
   resolveGoalParam,
   TOPICS,
   GOALS,
@@ -39,6 +42,8 @@ import {
 } from '/editorial.mjs';
 
 const app = document.querySelector('#app');
+const funnel = FUNNEL_STEPS.filter(step => step !== 'outcome');
+const PROGRESS_STEPS = funnel.slice(0, funnel.indexOf('generate'));
 const firstStep = funnel[0];
 const routes = {
   motivation: '/',
@@ -49,10 +54,11 @@ const routes = {
   confirmation: '/subscription/confirmation',
   login: '/login',
   privacy: '/privacy',
+  pricing: '/pricing',
 };
 const topicsCatalog = TOPICS;
 
-const limits = { topics: INITIAL_TOPIC_LIMIT, frustrations: 4, concepts: TASTE_SELECTION_LIMIT };
+const limits = { topics: INITIAL_TOPIC_LIMIT, concepts: TASTE_SELECTION_LIMIT };
 const mediaMilestones = new Set();
 
 let state;
@@ -61,10 +67,10 @@ let screen;
 let opened;
 let saving = false;
 let saveTimer;
-let autoAdvanceTimer;
 let pendingSave = Promise.resolve();
 let navigationSaveVersion = 0;
 let pollTimer;
+let cancelTaste;
 let topicQuery = '';
 let topicDraft;
 let selectedEpisode;
@@ -72,50 +78,12 @@ let loginEmail;
 let testCode;
 let generationStart;
 let generationStep = 0;
-let demoGeneration = false;
 let adMode = false;
 let switcherGoal = 'decide';
 let switcherStyle = 'clear';
-let stylePreFilled = false;
-let tasteTouched = new Set();
 
-const REGION_CURRENCIES = {
-  GB: { currency: 'GBP', rate: 0.8 },
-  CA: { currency: 'CAD', rate: 1.35 },
-  AU: { currency: 'AUD', rate: 1.5 },
-  NZ: { currency: 'NZD', rate: 1.65 },
-  DE: { currency: 'EUR', rate: 0.9 },
-  FR: { currency: 'EUR', rate: 0.9 },
-  ES: { currency: 'EUR', rate: 0.9 },
-  IT: { currency: 'EUR', rate: 0.9 },
-  NL: { currency: 'EUR', rate: 0.9 },
-  IE: { currency: 'EUR', rate: 0.9 },
-  PT: { currency: 'EUR', rate: 0.9 },
-  AT: { currency: 'EUR', rate: 0.9 },
-  BE: { currency: 'EUR', rate: 0.9 },
-  FI: { currency: 'EUR', rate: 0.9 },
-};
-
-function detectRegionPricing() {
-  const locale = navigator.language || Intl.DateTimeFormat().resolvedOptions().locale || 'en-US';
-  const region = locale.split('-')[1]?.toUpperCase() || 'US';
-  const entry = REGION_CURRENCIES[region] || { currency: 'USD', rate: 1 };
-  return { locale, ...entry };
-}
-
-const regionPricing = detectRegionPricing();
-
-function formatMoney(usdCents, exact = false) {
-  const amount = exact
-    ? (usdCents * regionPricing.rate) / 100
-    : Math.round((usdCents * regionPricing.rate) / 100);
-  const hasFraction = Math.abs(amount - Math.round(amount)) > 0.001;
-  return new Intl.NumberFormat(regionPricing.locale, {
-    style: 'currency',
-    currency: regionPricing.currency,
-    minimumFractionDigits: hasFraction ? 2 : 0,
-    maximumFractionDigits: hasFraction ? 2 : 0,
-  }).format(amount);
+function rateText() {
+  return formatMoney(state.offer.monthly_cents) + '/mo or ' + formatMoney(state.offer.annual_cents) + '/yr';
 }
 
 function formatClock(time24) {
@@ -126,13 +94,14 @@ function formatClock(time24) {
   return `${hour12}:${String(minutes).padStart(2, '0')} ${period}`;
 }
 
-async function api(path, payload) {
+async function api(path, payload, signal) {
   const response = await fetch(
     path,
     payload === undefined
       ? {}
       : {
           method: 'POST',
+          signal,
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(payload),
         },
@@ -148,13 +117,14 @@ async function api(path, payload) {
 
 function apply(next) {
   state = next;
+  if (typeof next.followupOptIn === 'boolean') followups = next.followupOptIn;
   profile = { ...DEFAULT_PROFILE, ...structuredClone(next.profile) };
   if (!state.locked) profile.timezone = deviceTimeZone(profile.timezone);
 }
 
 async function saveProfile(draft, step) {
   const storedStep = state.editableSteps?.includes(step) ? step : state.editableSteps?.at(-1) || 'motivation';
-  const saved = await api('/api/profile', { profile: draft, step: storedStep, revision: state.revision });
+  const saved = await api('/api/profile', { profile: draft, step: storedStep, revision: state.revision, ...(storedStep === 'email' ? { followups } : {}) });
   return { ...saved, step };
 }
 
@@ -201,6 +171,7 @@ function header() {
 
 function footer() {
   return `<footer class="container footer body"><span>© 2026 PodForMe · A Portals product</span>
+    <a class="link-button" href="/pricing">Pricing &amp; gifts</a>
     ${button('Privacy and data', 'privacy', 'link-button')}
   </footer>`;
 }
@@ -209,7 +180,43 @@ function icon(id) {
   return `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24">${icons[id]}</svg>`;
 }
 
+function pinnedClip() {
+  const clip = state.sharedClip;
+  if (!clip) return '';
+  return `<section class="shared-clip" aria-label="Gifted episode">
+    <strong>${clip.name ? 'Shared by ' + esc(clip.name) : 'Shared with you'} · ${esc(clip.show)}</strong>
+    <p class="body">${esc(clip.title)}</p>
+    <audio controls preload="none" src="${esc(clip.audio)}"></audio>
+    <p class="body">14 days free · Then ${rateText()} if you subscribe. Cancel anytime.</p>
+  </section>`;
+}
+
+function pricing() {
+  const { passes } = state.offer;
+  app.innerHTML = `${header()}<main class="privacy-panel pricing-page">
+    <h1 class="heading">PodForMe pricing</h1>
+    ${planCards(state.publicOffer || state.offer)}
+    <p class="body">US dollars · ${planTerms(state.publicOffer || state.offer)}</p>
+    <a class="button" href="/start">Build my show</a>
+    <section class="section-divider"><h2 class="heading">Give a Gift</h2>
+      <p class="body">Send a prepaid Gift Pass by email. It starts when your friend activates their show and ends automatically.</p>
+      <form id="gift-pass-form">
+        <div class="field"><label for="pass-email">Recipient’s email</label>
+          <input id="pass-email" name="email" type="email" required maxlength="254" autocomplete="off"></div>
+        <div class="plan-grid">${passes.map(pass => `<button class="button secondary" type="submit" name="months" value="${pass.months}">${pass.months} months · ${formatMoney(pass.cents)}</button>`).join('')}</div>
+        <p class="body live-error" role="alert"></p>
+      </form>
+      <p class="body" role="status">${new URLSearchParams(location.search).get('gift') === 'complete' ? 'We’ll email your friend once Stripe confirms payment.' : ''}</p>
+    </section></main>${footer()}`;
+}
+
 function landing() {
+  if (state.sharedClip || state.passMonths) {
+    app.innerHTML = `<main class="container gift-start">${logo(false)}${pinnedClip()}
+      ${state.passMonths ? '<h1 class="heading">Your ' + state.passMonths + '-month Gift Pass</h1>' : ''}
+      ${motivation()}</main>`;
+    return;
+  }
   const cta = hasProgress() ? 'Resume my show' : 'Create my show';
   app.innerHTML = `${header()}
     <main class="container">
@@ -253,6 +260,7 @@ function frame(content, bottom = '', intro = '') {
           ${stepProgress()}
           ${logo(false)}
         </div>
+        ${pinnedClip()}
         <div class="funnel-intro"></div>
       </header>
       <main class="funnel-main"></main>
@@ -272,10 +280,7 @@ function updateProgress() {
   const total = PROGRESS_STEPS.length;
   let step = PROGRESS_STEPS.indexOf(screen) + 1;
   let ratio = step / total;
-  if (screen === 'generate') {
-    step = total - 1;
-    ratio = 0.94;
-  } else if (screen === 'results') {
+  if (['generate', 'checkout', 'results'].includes(screen)) {
     step = total;
     ratio = 1;
   }
@@ -299,7 +304,7 @@ function choice(item, group) {
   const selected = Array.isArray(current) ? current.includes(value) : String(current) === value;
   return `<button type="button" class="choice" data-act="choose" data-group="${group}" data-value="${esc(value)}" aria-pressed="${selected}">
     <span class="choice-copy">
-      ${group === 'topics' ? icon(item.id) : ''}
+      ${group === 'topics' && topicDraft ? icon(item.id) : ''}
       ${group === 'concepts' ? artwork(item.cover) : ''}
       <span>
         ${item.format ? `<span class="body concept-format">${esc(item.format)}</span>` : ''}
@@ -324,15 +329,14 @@ function canContinue() {
     case 'taste':
       return !!(profile.depth && profile.style && profile.practical);
     case 'schedule':
-      return !!(profile.routine && profile.time);
-    case 'frustrations':
-      return !!profile.frustrations.length;
+      return !!(profile.duration && profile.routine && profile.time);
     case 'focusPrompt':
       return profile.focusPrompt.trim().length >= PROMPT_MIN_LENGTH;
     case 'tasteTest':
       return !!state.conceptOptions && profile.concepts.length > 0 && profile.concepts.length <= TASTE_SELECTION_LIMIT;
     case 'email':
       return isValidEmail(profile.email);
+      // return isValidEmail(profile.email) && (!phoneDraft || (validPhone && alertConsent));
     default:
       return true;
   }
@@ -342,116 +346,54 @@ function nextButton(label = 'Continue') {
   return button(label, 'next', 'button full', !canContinue());
 }
 
-function inlineContinue(label = 'Continue →', cls = 'button') {
-  return `<div class="inline-continue">${button(label, 'next', cls, !canContinue())}</div>`;
-}
-
 function motivation() {
   return `<section id="motivation" aria-labelledby="motivation-heading">
     ${stepProgress()}
     <h2 id="motivation-heading" class="heading" tabindex="-1">What do you want to learn in 2027?</h2>
-    <p class="body">Tap a goal to start building your daily show.</p>
+    <p class="body">Tap a goal to start building your personalized audio show.</p>
     ${choices(GOALS, 'goal', 'goal-grid')}
     <div class="body live-error" role="alert"></div>
   </section>`;
 }
 
-const exampleShows = {
-  ahead: ['The Daily Brief', (subject) => `What’s changing in ${subject} this week?`],
-  career: ['The Next Move', (subject) => `What could ${subject} teach you about work?`],
-  learn: ['Practice Notes', (subject) => `How to explain ${subject} to a beginner`],
-  explore: ['A Closer Look', (subject) => `Where does ${subject} show up in everyday life?`],
-  decide: ['The Timekeepers', (subject) => `How to weigh conflicting claims about ${subject}`],
-  inspire: ['The Story Behind It', (subject) => `The discovery that changed how we think about ${subject}`],
+const goalTopics = {
+  ahead: ['artificial-intelligence', 'geopolitics', 'markets', 'economics', 'climate', 'politics', 'science', 'future-of-work', 'energy', 'cybersecurity'],
+  career: ['career', 'leadership', 'negotiation', 'management', 'sales', 'marketing', 'product-design', 'artificial-intelligence', 'future-of-work', 'entrepreneurship'],
+  learn: ['learning-how-to-learn', 'writing', 'language', 'software-engineering', 'photography', 'data-science', 'creativity', 'food', 'negotiation', 'artificial-intelligence'],
+  explore: ['space', 'history', 'biology', 'physics', 'philosophy', 'architecture', 'nature', 'religion', 'travel', 'psychology'],
+  decide: ['critical-thinking', 'psychology', 'economics', 'personal-finance', 'negotiation', 'leadership', 'relationships', 'investing', 'philosophy', 'data-science'],
+  inspire: ['history', 'travel', 'photography', 'creativity', 'media', 'sports', 'nature', 'food', 'architecture', 'space'],
 };
 
 function selectedTopics() {
   return profile.topics.map((id) => topicsCatalog.find((item) => item.id === id)).filter(Boolean);
 }
 
-function resolvedShowName() {
-  if (state.preview?.content?.name) return state.preview.content.name;
-  const custom = profile.listenerName?.trim();
-  if (custom) {
-    return custom.includes(' ') || /['’]s\b/i.test(custom) ? custom : `${custom}’s Daily Briefing`;
-  }
-  return exampleShows[profile.goal]?.[0] || 'The Timekeepers';
-}
-
-function syntheticShow() {
-  const goal = GOALS.find((item) => item.id === profile.goal) || GOALS[4];
-  const picks = selectedTopics();
-  const first = picks[0] || topicsCatalog[0];
-  const matrixSample = SAMPLE_MATRIX[goal.id]?.[profile.style] || SAMPLE_MATRIX.decide.clear;
-  const [, question] = exampleShows[goal.id] || exampleShows.decide;
-  const episodes = picks.slice(0, 3).map((topic, index) => ({
-    title: topic.angle,
-    topics: [topic.label],
-    minutes: [4, 3, 3][index],
-  }));
-  if (episodes.length < 3) {
-    episodes.push({ title: question(first.label.toLowerCase()), topics: [first.label], minutes: 3 });
-  }
-  if (episodes.length < 3) {
-    episodes.push({ title: first.followUp, topics: [first.label], minutes: 3 });
-  }
-  return {
-    name: resolvedShowName(),
-    description: profile.focusPrompt
-      ? `Built around: “${profile.focusPrompt}”`
-      : `A daily ${profile.duration}-minute show tuned to help you ${goal.label.toLowerCase()}.`,
-    cover: matrixSample.cover || first.category,
-    duration: profile.duration || 10,
-    episodes,
-    audio: matrixSample.audio,
-  };
-}
-
-function showSummary(show, { minimized = false } = {}) {
-  const goal = GOALS.find((item) => item.id === profile.goal);
-  const picks = selectedTopics();
-  const cover = picks[0]?.category || show.cover;
-  return `<div class="primary-card show-card${minimized ? ' show-summary' : ''}">
-    <div class="show-identity">
-      ${artwork(cover)}
-      <div><h2 class="heading">${esc(show.name)}</h2>
-        <p class="body">${esc(picks.map((item) => item.label).join(' · '))}</p>
-        <p class="body meta">Daily · ${profile.duration} minutes · ${esc(formatClock(profile.time))} · ${esc(goal?.label || '')}</p>
-      </div>
-    </div>
-    ${minimized ? '' : episodeList({ cover, episodes: show.episodes }, 'Your first 3 episodes')}
-  </div>`;
+function sampleEpisode() {
+  const item = SAMPLE_MATRIX[profile.goal][profile.style];
+  return { ...item, id: 'sample-' + profile.goal + '-' + profile.style, preview: true };
 }
 
 function outcome() {
-  const goal = GOALS.find((item) => item.id === profile.goal);
-  const show = syntheticShow();
+  const sample = sampleEpisode();
+  const topics = selectedTopics().map(item => item.label).join(' · ');
   frame(
-    `
-    <h1 class="heading">Here’s what your show will be like.</h1>
-    <p class="body">Three starting episodes to help you ${esc(goal.label.toLowerCase())}.</p>
-      <section class="proof-grid" aria-label="PodForMe benefits">
-        <div><h2 class="heading">${icon('learn')}Made around you
-</h2><p class="body">Choose the things you actually care about.</p></div>
-        <div><h2 class="heading">${icon('fit')}Fits your day</h2><p class="body">5–20 minute formats designed for your routine.</p></div>
-        <div><h2 class="heading">${icon('better')}Get better every day</h2>
-        <p class="body">Listen, give feedback and shape tomorrow’s programming.</p>
-        </div>
-      </section>
-    ${showSummary(show)}
-    <p class="body follow-up">Next, choose your pacing, depth, and voice style.</p>`,
+    `<h1 class="heading">Here’s what your show will be like.</h1>
+    <p class="body">Your topics · ${esc(topics)}</p>
+    <section class="primary-card sample-format">
+      <p class="body meta">Sample daily format · ${esc(sample.showName)}</p>
+      ${offerPreview(sample.cover, sample)}
+    </section>
+    <section class="proof-grid" aria-label="PodForMe benefits">
+      <div><h2 class="heading">${icon('learn')}Made around you</h2><p class="body">Choose the things you actually care about.</p></div>
+      <div><h2 class="heading">${icon('fit')}Fits your day</h2><p class="body">Choose your episode length and listening time.</p></div>
+      <div><h2 class="heading">${icon('better')}Better with each listen</h2><p class="body">Your feedback shapes tomorrow’s episode.</p></div>
+    </section>`,
     nextButton('Choose my show style'),
   );
 }
 
-const sampleCovers = [
-  ['Technology', 'AI & technology', 'Technology changing what’s possible'],
-  ['Business', 'Business & startups', 'Ideas, markets and what makes companies work'],
-  ['Science', 'Science & discovery', 'The discoveries reshaping our understanding'],
-  ['Culture', 'Culture & ideas', 'Art, design, books and perspectives'],
-];
-
-function topicPicker(showInlineCta = false) {
+function topicPicker() {
   const shortLabels = {
     'interactive-entertainment': 'Games and entertainment',
     relationships: 'Relationships',
@@ -459,7 +401,7 @@ function topicPicker(showInlineCta = false) {
   const options = topicsCatalog.map((item) => ({
     ...item,
     label: shortLabels[item.id] || item.label,
-    desc: item.description,
+    desc: topicDraft ? item.description : undefined,
   }));
   return `<div class="topic-bar">
       <label class="search-field topic-tools">
@@ -467,40 +409,39 @@ function topicPicker(showInlineCta = false) {
         <input class="body" type="search" id="topic-search" value="${esc(topicQuery)}" placeholder="Search 50+ topics" aria-label="Search 50+ topics">
       </label>
     </div>
+    ${topicDraft ? '' : `<details class="topic-browser"><summary class="body">Browse all ${topicsCatalog.length} topics</summary>`}
     ${choices(options, 'topics', 'topic-grid')}
-    <p class="body no-results" role="status" hidden>Try a different search or clear the search to see all topics.</p>`;
+    <p class="body no-results" role="status" hidden>Try a different search or clear the search to see all topics.</p>
+    ${topicDraft ? '' : '</details>'}`;
 }
 
 function topics() {
-  const goal = GOALS.find((item) => item.id === profile.goal);
+  const goal = GOALS.find(item => item.id === profile.goal);
+  const recommended = goalTopics[profile.goal];
+  const ids = [...new Set([...profile.topics, ...recommended])].slice(0, 12);
+  const suggestions = ids.map(id => topicsCatalog.find(item => item.id === id));
+  topicQuery = '';
   frame(
-    `
-    <section class="sample-covers" aria-label="Sample covers">
-      ${sampleCovers.map(([cover, title, description]) => `
-        <div>
-          <div class="sample-cover">${artwork(cover)}<h2 class="heading">${esc(title)}</h2></div>
-          <p class="body">${esc(description)}</p>
-        </div>`).join('')}
+    `<section class="suggestions" aria-label="Suggested topics">
+      ${choices(suggestions, 'topics', 'topic-chips')}
     </section>
-    ${topicPicker(true)}`,
-    `${nextButton('Continue')}`,
-    `
-      <h1 class="heading">${goal?.label || 'What gets you curious?'}</h1>
-      <div class="topic-bar">
-        <p class="body">Choose up to three topics you’d like to hear about.
-          <span class="topic-count" role="status">${profile.topics.length} of ${limits.topics} selected</span>
-        </p>
-        ${inlineContinue('Continue →', 'button full small')}
-      </div>
-    `
+    <section class="browse-topics" aria-label="All topics">
+      ${topicPicker()}
+    </section>`,
+    nextButton(),
+    `<h1 class="heading">${esc(goal.label)}</h1>
+      <p class="body">Choose up to three topics.
+        <span class="topic-count" role="status">${profile.topics.length} of ${limits.topics} selected</span>
+      </p>`
   );
-  if (profile.topics.length > INITIAL_TOPIC_LIMIT) showError('Keep up to three topics to continue.');
   filterTopics();
 }
 
 function filterTopics() {
   const query = topicQuery.trim().toLowerCase();
-  const grid = app.querySelector('.topic-grid');
+  const grid = app.querySelector('.topic-editor .topic-grid') || app.querySelector('.topic-grid');
+  const browser = grid?.closest('.topic-browser');
+  if (browser && query) browser.open = true;
   if (!grid) return;
   grid.scrollTop = 0;
   const rows = grid.querySelectorAll('.choice');
@@ -512,53 +453,47 @@ function filterTopics() {
     rows[index].hidden = !match;
     if (match) matches++;
   });
-  app.querySelector('.no-results').hidden = matches > 0;
+  grid.parentElement.querySelector('.no-results').hidden = matches > 0;
 }
 
 function taste() {
-  tasteTouched = new Set();
   const groups = [
-    ['Depth', DEPTHS, 'depth', ''],
-    ['Presentation style', STYLES, 'style', ''],
-    ['Takeaway focus', PRACTICALITY, 'practical', ''],
+    ['Depth', DEPTHS, 'depth'],
+    ['Presentation style', STYLES, 'style'],
+    ['Takeaway focus', PRACTICALITY, 'practical'],
   ];
   frame(
-    `${showSummary(syntheticShow(), { minimized: true })}
-    <h1 class="heading">What makes a great show for you?</h1>
-    <p class="body">Pick your depth, style, and takeaway focus. </p>
-    ${groups
-      .map(
-        ([label, items, group, badge]) => `<section class="taste-section" data-taste-group="${group}">
-      <div class="taste-head">
+    `<h1 class="heading">What makes a great show for you?</h1>
+    <p class="body">Keep these settings or choose one option in each group.</p>
+    <div class="taste-groups">
+      ${groups.map(([label, items, group]) => `<section class="taste-section">
         <h2 class="heading">${label}</h2>
-        ${badge ? `<span class="body prefill-pill">${esc(badge)}</span>` : ''}
+        ${choices(items, group)}
+      </section>`).join('')}
+    </div>
+    <details class="delivery-accordion qualifier" ${profile.frustrations.length ? 'open' : ''}>
+      <summary class="body">What makes learning harder? (Optional)</summary>
+      <div class="accordion-body">
+        <p class="body meta">Pick one challenge so we can tailor the episodes to it. Tap again to clear.</p>
+        ${choices(FRUSTRATIONS, 'frustrations', 'option-grid frustration-grid')}
       </div>
-      ${choices(items, group)}
-    </section>`,
-      )
-      .join('')}`,
-    // nextButton('Set my listening routine'),
-    nextButton('Continue'),
+    </details>`,
+    nextButton(),
   );
 }
 
-function frustrations() {
-  frame(
-    `<h1 class="heading">What makes learning harder right now?</h1>
-    <p class="body">Choose up to four friction points.</p>
-    ${choices(FRUSTRATIONS, 'frustrations', 'stack-options frustration-grid')}
-    <!--<p class="body follow-up">Next, tell us one real question on your mind this month.</p>-->
-    `,
-    nextButton('Continue'),
-  );
+function scheduleHint() {
+  if (!profile.duration && !profile.routine) return 'Choose a length and a routine to set your delivery time.';
+  if (!profile.duration) return 'Choose an episode length to continue.';
+  if (!profile.routine) return 'Choose a routine to set your delivery time.';
+  return profile.time ? 'We’ll have your episode ready by this time.' : 'Enter a delivery time to continue.';
 }
 
 function schedule() {
   const lengths = DURATIONS.map((id) => ({ id, label: id + ' minutes' }));
-  const routine = ROUTINES.find((item) => item.id === profile.routine);
   frame(
     `<h1 class="heading">When do you want to listen?</h1>
-    <p class="body">Pick an episode length and daily moment that fits your schedule.</p>
+    <p class="body">Choose an episode length and a listening routine to continue.</p>
     <section class="taste-section">
       <h2 class="heading">Episode length</h2>
       ${choices(lengths, 'duration', 'option-grid')}
@@ -567,9 +502,9 @@ function schedule() {
       <h2 class="heading">Listening routine</h2>
       ${choices(ROUTINES, 'routine', 'option-grid routine-grid')}
     </section>
-    <div class="field"><label class="body" for="time">Preferred delivery time</label>
-      <input class="body" id="time" type="time" required value="${esc(profile.time)}">
-      <span class="body meta" id="routine-description">${esc(routine?.desc || 'We’ll have your episode waiting before this time.')}</span>
+    <div class="field"><label class="body" for="time">Preferred delivery time · ${esc(profile.timezone.replaceAll("_", " "))}</label>
+      <input class="body" id="time" type="time" required ${profile.routine ? "" : "disabled"} value="${esc(profile.time)}">
+      <span class="body meta" id="schedule-hint" role="status">${scheduleHint()}</span>
     </div>`,
     nextButton('Continue'),
   );
@@ -578,16 +513,26 @@ function schedule() {
 function focusPrompt() {
   const count = profile.focusPrompt.trim().length;
   const remaining = Math.max(0, PROMPT_MIN_LENGTH - count);
+  const [first, second = first, third = first] = selectedTopics();
+  const prompts = [
+    `How can I use ${first.label.toLowerCase()} in my daily life?`,
+    `What’s a common mistake people make with ${second.label.toLowerCase()}?`,
+    `Show me a real example of ${third.label.toLowerCase()} in action.`,
+    `What’s changing in ${first.label.toLowerCase()} that I should know about?`,
+  ];
   frame(
     `<h1 class="heading">What’s one decision, skill, or problem on your mind this month?</h1>
-    <p class="body">Tell us one real question on your mind this month.</p>
+    <p class="body">Choose a starting point or write your own.</p>
+    <div class="starter-prompts">
+      ${prompts.map(prompt => `<button type="button" class="body choice" data-act="starter" aria-pressed="${profile.focusPrompt === prompt}">${esc(prompt)}</button>`).join('')}
+    </div>
     <section class="prompt-card primary-card">
       <div class="field">
-        <label class="body" for="listener-name">Your first name or show title <span class="meta">(optional)</span></label>
-        <input class="body" id="listener-name" type="text" maxlength="60" value="${esc(profile.listenerName)}" placeholder="e.g., Sarah or Bryant’s Briefing" autocomplete="given-name">
+        <label class="body" for="listener-name">Your first name <span class="meta">(optional)</span></label>
+        <input class="body" id="listener-name" type="text" maxlength="60" value="${esc(profile.listenerName)}" placeholder="e.g., Sarah" autocomplete="given-name">
       </div>
       <div class="field">
-        <label class="body" for="focus-prompt">What’s one decision, skill, or problem on your mind this month? <span class="meta">(required)</span></label>
+        <label class="body" for="focus-prompt">Your focus <span class="meta">(required)</span></label>
         <textarea class="body" id="focus-prompt" rows="3" maxlength="${PROMPT_MAX_LENGTH}" placeholder="e.g., Deciding whether to hire our first sales lead or keep doing founder-led sales through Q2...">${esc(profile.focusPrompt)}</textarea>
         <div class="prompt-meta body meta">
           <span id="prompt-counter" class="${remaining === 0 ? 'counter-ready' : ''}">${
@@ -597,85 +542,136 @@ function focusPrompt() {
       </div>
     </section>
     `,
-    nextButton('Test my preferences'),
+    nextButton('See my episode ideas →'),
   );
 }
 
 function showConcepts() {
+  app.querySelector('.actions').innerHTML = nextButton();
   const ideas = state.conceptOptions.map(idea => ({
     ...idea, label: idea.title, desc: idea.description,
   }));
   app.querySelector('.concept-grid').innerHTML = ideas.map(idea => choice(idea, 'concepts')).join('');
   app.querySelector('.concept-count').textContent = `${profile.concepts.length} of ${TASTE_SELECTION_LIMIT} selected`;
-  updateContinue();
 }
 
-async function loadConcepts() {
+function loadConcepts() {
   const grid = app.querySelector('.concept-grid');
   const status = app.querySelector('.concept-count');
   const actions = app.querySelector('.actions');
-  showError('');
-  status.innerHTML = '<span data-status="working"><span class="marker" aria-hidden="true"></span>Creating four episode ideas for you…</span>';
-  actions.innerHTML = nextButton();
-  try {
-    const result = await api('/api/taste-test', { revision: state.revision });
-    if (!grid.isConnected) return;
-    state.conceptOptions = result.conceptOptions;
+  const topics = selectedTopics().map(topic => topic.id === 'artificial-intelligence' ? 'AI' : topic.label);
+  const style = STYLES.find(item => item.id === profile.style)?.label || 'Clear and concise';
+  const messages = [
+    `Pulling from ${topics.join(' & ')}…`,
+    `Matching ${style.replace(' and ', ' & ')} pacing…`,
+    `Fitting each episode into ${profile.duration} minutes…`,
+  ];
+  let index = 0;
+  status.textContent = messages[index];
+  grid.innerHTML = Array.from({ length: TASTE_TEST_SIZE }, () => `
+    <div class="choice concept-skeleton" aria-hidden="true">
+      <span class="choice-copy">
+        <span class="cover"></span>
+        <span class="skeleton-lines"><i></i><i></i><i></i><i></i></span>
+      </span>
+    </div>`).join('');
+
+  const revision = state.revision;
+  let tasteRequest;
+  const rotation = setInterval(() => {
+    index = (index + 1) % messages.length;
+    status.textContent = messages[index];
+  }, 1800);
+  const retry = setTimeout(() => {
+    actions.innerHTML = '<button type="button" class="body link-button concept-retry">Retry</button>';
+    actions.firstElementChild.addEventListener('click', () => {
+      actions.replaceChildren();
+      request();
+    });
+  }, 2800);
+  const deadline = setTimeout(useFallback, 7000);
+  cancelTaste = () => {
+    clearInterval(rotation);
+    clearTimeout(retry);
+    clearTimeout(deadline);
+    tasteRequest?.abort();
+    cancelTaste = undefined;
+  };
+  function finish(options) {
+    cancelTaste();
+    state.conceptOptions = options;
     showConcepts();
-  } catch (problem) {
-    if (!grid.isConnected) return;
-    if (problem.state) return handleError(problem);
-    status.textContent = '';
-    showError(problem.message);
-    actions.innerHTML = button('Try again', 'retry-taste', 'button full');
   }
+  function useFallback() {
+    finish(fallbackTasteConcepts(profile.topics, revision));
+  }
+  async function request() {
+    tasteRequest?.abort();
+    const controller = new AbortController();
+    tasteRequest = controller;
+    try {
+      const { conceptOptions } = await api('/api/taste-test', { revision }, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!Array.isArray(conceptOptions) || conceptOptions.length !== TASTE_TEST_SIZE ||
+          !conceptOptions.every(idea => idea?.id && idea.title && idea.format && idea.description && idea.cover))
+        throw Error('Incomplete episode ideas');
+      finish(conceptOptions);
+    } catch (problem) {
+      if (controller.signal.aborted) return;
+      if (problem?.state) {
+        cancelTaste();
+        return handleError(problem);
+      }
+      useFallback();
+    }
+  }
+  request();
 }
 
 function tasteTest() {
   frame(
     `<h1 class="heading">Which episode would you actually listen to?</h1>
-    <p class="body">Choose one to three concepts. PodForMe learns what sounds interesting to you.</p>
+    <p class="body">Choose up to three ideas for your show.</p>
     <p class="body meta concept-count" role="status"></p>
     <div class="stack-options concept-grid" role="group" aria-label="Episode ideas"></div>`,
-    nextButton(),
   );
   if (state.conceptOptions) showConcepts();
-  else void loadConcepts();
+  else loadConcepts();
 }
 
 let followups = false;
+/* Daily alerts are paused until a messaging provider is connected.
+let phoneDraft = '';
+let validPhone = false;
+let alertConsent = false;
 
-function emailStep() {
-  const showName = resolvedShowName();
-  const hasEmail = isValidEmail(profile.email);
-  frame(
-    `<h1 class="heading">Where should we send ${esc(showName)}?</h1>
-    <p class="body">Make sure your email is correct to receive Episode 1 of your show.</p>
-    <div class="primary-card echo-card">
-      <p class="body"><strong>${esc(showName)}</strong></p>
-      <details class="delivery-accordion" ${'open'}>
-        <summary class="body">
-          <p class="summary-preview body echo-quote">“${esc(profile.focusPrompt)}”</p>
-        </summary>
-      </details>
-    </div>
-    <section class="primary-card email-card">
-      <div class="field">
-        <label class="body" for="lead-email">Enter Your Email Address</label>
-        <input class="body" id="lead-email" type="email" autocomplete="email" maxlength="254" required value="${esc(profile.email)}" placeholder="you@email.com">
-        <p class="body meta email-reassurance" id="email-reassurance">
-        ${
-          hasEmail
-            ? `Episode 1 will be sent to <strong>${esc(profile.email.trim())}</strong>`
-            : 'Episode 1 will be sent to your inbox as soon as your show is ready.'
-        }</p>
-      </div>
-      ${state.followups ? `<label class="body consent">
-        <input type="checkbox" id="followups" ${followups ? 'checked' : ''}>
-        <span>Email me reminders, listening tips, and offers. I can opt out anytime.</span>
-      </label>` : ''}
-      <details class="delivery-accordion" ${'open'}>
-        <summary class="body">Get your daily link delivered faster via text</summary>
+*/
+function episodeOutline() {
+  const ideas = profile.conceptGuide || [];
+  const topics = selectedTopics();
+  const titles = ideas.map(idea => idea.title);
+  for (const topic of topics) titles.push(topic.followUp, topic.angle);
+  return [...new Set(titles)].slice(0, 3);
+}
+
+/* Restore the optional messaging controls inside emailStep when delivery is configured.
+      ${state.recoverySms ? `<details class="delivery-accordion">
+        <summary class="body">Text me a reminder (optional)</summary>
+        <div class="accordion-body">
+          ${state.smsVerified ? '<p class="body">Text reminders are on. Reply STOP to opt out.</p>' : `
+          <div class="field"><label for="recovery-phone">Mobile number with country code</label>
+            <input type="tel" id="recovery-phone" autocomplete="tel" placeholder="+1 555 123 4567"></div>
+          <label class="body consent"><input type="checkbox" id="recovery-consent">
+            <span>I agree to receive up to three SMS reminders about this show if I don’t subscribe. Reply STOP to opt out. Msg &amp; data rates may apply.</span>
+          </label>
+          <div class="field" hidden><label for="recovery-code">Verification code</label>
+            <input id="recovery-code" inputmode="numeric" autocomplete="one-time-code"></div>
+          ${button('Text me a code', 'verify-sms', 'secondary button small')}
+          <p class="body meta" role="status" id="recovery-status"></p>`}
+        </div>
+      </details>` : ''}
+      <details class="delivery-accordion" ${phoneDraft ? 'open' : ''}>
+        <summary class="body">Get your daily link faster via text (Optional)</summary>
         <div class="accordion-body">
           <div class="channel-row" role="group" aria-label="Alert channel">
             <button type="button" class="body style-pill" data-act="alert-channel" data-value="sms" aria-pressed="${profile.alertChannel !== 'whatsapp'}">Text (SMS)</button>
@@ -685,10 +681,38 @@ function emailStep() {
             <label class="body" for="alert-phone">Mobile number</label>
             <input class="body" id="alert-phone" type="tel" autocomplete="tel" maxlength="25" value="${esc(profile.alertPhone)}" placeholder="+1 (555) 234-5678">
           </div>
+          <label class="body consent">
+            <input type="checkbox" id="alert-consent" ${alertConsent ? 'checked' : ''}>
+            <span>I agree to receive one daily PodForMe episode link by <span id="alert-method">${profile.alertChannel === 'sms' ? 'SMS' : 'WhatsApp'}</span> after subscribing.</span>
+          </label>
+          <p class="body meta">Optional. Reply STOP to opt out. Msg &amp; data rates may apply.</p>
+          <p class="body meta" id="phone-hint" role="status"></p>
         </div>
       </details>
+*/
+function emailStep() {
+  /* Restore with the daily alert controls.
+  phoneDraft = profile.alertPhone;
+  alertConsent = !!profile.alertConsent;
+  validPhone = isValidPhone(phoneDraft);
+  */
+  frame(
+    `<h1 class="heading">Your first three episode ideas</h1>
+    <ol class="body episode-outline">${episodeOutline().map(title => '<li>' + esc(title) + '</li>').join('')}</ol>
+    <h2 class="heading">Save your show</h2>
+    <p class="body">Next, we’ll save your show and open your Episode 1 preview right here${state.previewEmail ? ' (plus email you a backup link)' : ''}.</p>
+    <section class="primary-card email-card">
+      <div class="field">
+        <label class="body" for="lead-email">Email address</label>
+        <input class="body" id="lead-email" type="email" ${state.passMonths ? 'readonly' : ''} autocomplete="email" maxlength="254" required value="${esc(profile.email)}" placeholder="you@email.com">
+        <p class="body meta email-reassurance">No spam. Unsubscribe anytime. <a href="/privacy" target="_blank" rel="noopener">Privacy and data</a></p>
+      </div>
+      ${state.followups ? `<label class="body consent">
+        <input type="checkbox" id="followups" ${followups ? 'checked' : ''}>
+        <span>Email me reminders, listening tips, and offers. I can opt out anytime.</span>
+      </label>` : ''}
     </section>`,
-    nextButton('Build my daily show'),
+    nextButton('See my custom show →'),
   );
 }
 
@@ -704,7 +728,7 @@ function generationStages() {
 }
 
 function generate() {
-  if (!demoGeneration && state.preview?.status === 'failed') {
+  if (state.preview?.status === 'failed') {
     frame(
       `<h1 class="heading">We couldn’t finish your show.</h1>
       <p class="body">${esc(state.preview.error)}</p>`,
@@ -714,10 +738,9 @@ function generate() {
   }
   generationStart = performance.now();
   generationStep = 0;
-  const showName = resolvedShowName();
   const stages = generationStages();
   frame(`<div class="generation-stage">
-    <h1 class="heading">Generating ${esc(showName)}…</h1>
+    <h1 class="heading">Building your custom 2027 show…</h1>
     <p class="body">Tailoring Episode 1 to your topics, routine, and focus prompt.</p>
     ${profile.focusPrompt ? `<p class="body meta generation-echo">“${esc(profile.focusPrompt)}”</p>` : ''}
     <div class="primary-card generation-list body" role="status">
@@ -730,26 +753,21 @@ function generate() {
 
 function updateGeneration() {
   const elapsed = performance.now() - generationStart;
-  const stageMs = demoGeneration ? 2100 : 1800;
-  const actual = demoGeneration
-    ? Math.min(3, generationStep + (elapsed >= stageMs ? 1 : 0))
-    : state.preview?.status === 'ready'
-      ? 3
-      : state.preview?.stage ?? 0;
+  const stageMs = 1800;
+  const actual = state.preview?.status === 'ready' ? 3 : state.preview?.stage ?? 0;
 
   if (actual > generationStep && elapsed >= stageMs) {
     generationStep++;
     generationStart = performance.now();
   }
   if (generationStep >= 3) {
-    demoGeneration = false;
     return navigate('checkout', true);
   }
   app.querySelectorAll('.generation-list > div').forEach((row, index) => {
     const status = index < generationStep ? 'done' : index === generationStep ? 'working' : 'waiting';
     if (row.dataset.status !== status) row.dataset.status = status;
   });
-  if (demoGeneration || actual > generationStep) {
+  if (actual > generationStep) {
     pollTimer = setTimeout(updateGeneration, Math.max(120, stageMs - (performance.now() - generationStart)));
   } else {
     pollTimer = setTimeout(refreshPreview, 1000);
@@ -757,21 +775,12 @@ function updateGeneration() {
 }
 
 function previewEpisode() {
-  if (state.preview?.content?.episodes?.[0]) {
-    return {
-      ...state.preview.content.episodes[0],
-      id: 'personal-preview',
-      preview: true,
-      audio: state.preview.audio,
-      sources: state.preview.sources,
-    };
-  }
-  const fallback = syntheticShow();
   return {
-    ...fallback.episodes[0],
-    id: 'personal-preview-sample',
+    ...state.preview.content.episodes[0],
+    id: 'personal-preview',
     preview: true,
-    audio: fallback.audio,
+    audio: state.preview.audio,
+    sources: state.preview.sources,
   };
 }
 
@@ -779,111 +788,59 @@ let checkoutBilling = 'annual';
 
 function pricingBreakdown() {
   const monthly = checkoutBilling === 'monthly';
-  return { monthly, totalCents: monthly ? state.offer.monthly_cents : state.offer.annual_cents, suffix: monthly ? '/mo' : '/yr' };
+  return { monthly, totalCents: planPrices(state.offer)[checkoutBilling], suffix: monthly ? '/mo' : '/yr' };
+}
+
+function checkoutActions() {
+  const p = pricingBreakdown();
+  return `${button('Start my show · ' + formatMoney(p.totalCents) + ' due today', 'pay', 'button full')}
+    <p class="body meta action-note">${planTerms(state.offer)}</p>
+    ${state.canReturnToGift ? '<button class="body link-button" data-act="gift-return">Return to my show</button>' : ''}`;
 }
 
 function checkout() {
-  const show = state.preview?.content || syntheticShow();
+  const show = state.preview.content;
   if (state.gift) {
-    frame(`<h1 class="heading">Your 14-day gift</h1>
-      <p class="body">Listen to ${esc(show.name)} free for 14 days. No card or automatic renewal.</p>
+    const term = state.passMonths ? state.passMonths + '-month Gift Pass' : '14-day gift';
+    frame(`<h1 class="heading">Your ${term}</h1>
+      <p class="body">No card or automatic renewal. After the gift, the standard rate is ${rateText()}.</p>
       ${offerPreview(show.cover, previewEpisode())}
       <p class="body" role="status" id="gift-status"></p>`,
       button('Email my activation link', 'gift', 'button full'));
     return;
   }
-  const goal = GOALS.find((item) => item.id === profile.goal) || GOALS[4];
-  const routine = ROUTINES.find((item) => item.id === profile.routine) || ROUTINES[0];
-  const depthLabel = DEPTHS.find((item) => item.id === profile.depth)?.label || 'Balanced explanation';
-  const styleLabel = STYLES.find((item) => item.id === profile.style)?.label || 'Clear and concise';
-  const practicalLabel = PRACTICALITY.find((item) => item.id === profile.practical)?.label || 'Practical application';
-  const picks = selectedTopics();
-  const topicText = picks.map((item) => item.label).join(', ') || 'Decision-making, History, Productivity';
-  const deliveryTime = formatClock(profile.time);
-  const deliveryEmail = profile.email || state.paymentEmail || 'you@email.com';
-  const review = GOAL_REVIEWS[goal.id] || GOAL_REVIEWS.decide;
-  const p = pricingBreakdown();
-  const ep1 = previewEpisode();
-
+  const goal = GOALS.find(item => item.id === profile.goal);
+  const topics = selectedTopics();
+  const topic = topics[0]?.label || goal?.label || 'daily';
+  const review = GOAL_REVIEWS[profile.goal];
+  const deliveryEmail = state.paymentEmail || profile.email;
   frame(
-    `<div class="activation-cart">
+    `${state.reactivation ? '<p class="body">Your Founding Advocate rate is locked.</p>' : ''}
+    <div class="activation-cart">
       <header class="cart-header">
-        <h1 class="heading">Your personalized show is ready.</h1>
-        <p class="body">${esc(goal.label)}, ${profile.duration} minutes each ${esc(routine.label.toLowerCase())} at ${esc(deliveryTime)}.</p>
+        <h1 class="heading">Your 2027 ${esc(topic)} show is ready</h1>
+        <p class="body">${esc(show.name)} · ${profile.duration} min/day at ${esc(formatClock(profile.time))}</p>
       </header>
-
-      <section class="primary-card echo-card cart-preview-card" aria-label="Episode 1 preview">
-        <div class="cart-preview-head">
-          <p class="body meta">Your Daily Show: <strong>${esc(show.name)}</strong> — Ep 1 ready</p>
-          ${profile.focusPrompt ? `
-            <details class="delivery-accordion">
-              <summary class="body">
-                <p class="summary-preview body echo-quote">“${esc(profile.focusPrompt)}”</p>
-              </summary>
-            </details>` : ''}
-        </div>
-        ${offerPreview(show.cover, ep1)}
+      <section class="primary-card cart-preview-card" aria-label="Episode 1 preview">
+        ${offerPreview(show.cover, previewEpisode())}
+        <details class="summary-accordion">
+          <summary class="body">Your show preferences</summary>
+          <dl class="summary-details body">
+            <div><dt>Goal</dt><dd>${esc(goal?.label || '')}</dd></div>
+            <div><dt>Topics</dt><dd>${esc(topics.map(item => item.label).join(', '))}</dd></div>
+            <div><dt>Focus</dt><dd>${esc(profile.focusPrompt)}</dd></div>
+            <div><dt>Style</dt><dd>${esc(STYLES.find(item => item.id === profile.style)?.label || '')}</dd></div>
+          </dl>
+        </details>
       </section>
-
-      <details class="primary-card summary-accordion" open>
-        <summary class="summary-row">
-          <span class="heading">${esc(show.name)} · Daily ${profile.duration}-min show</span>
-          <span class="body summary-price">${formatMoney(p.totalCents)}${p.suffix}</span>
-        </summary>
-        <dl class="summary-details body">
-          <div><dt>Goal</dt><dd>${esc(goal.label)}</dd></div>
-          <div><dt>Topics</dt><dd>${esc(topicText)}</dd></div>
-          ${profile.focusPrompt ? `<div><dt>Your focus</dt><dd>“${esc(profile.focusPrompt)}”</dd></div>` : ''}
-          <div><dt>Style</dt><dd>${esc(depthLabel)} · ${esc(styleLabel)} · ${esc(practicalLabel)}</dd></div>
-          <div><dt>Schedule</dt><dd>${profile.duration} minutes · ${esc(routine.label)} · ${esc(deliveryTime)}</dd></div>
-          <div><dt>${p.monthly ? 'Monthly' : 'Annual'} plan</dt><dd>${formatMoney(p.totalCents)}${p.suffix}</dd></div>
-          <div class="summary-total"><dt>Due today</dt><dd>${formatMoney(p.totalCents)}</dd></div>
-        </dl>
-      </details>
-
-      <section class="risk-banner" aria-label="Refund guarantee">
-        <span class="shield-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" class="icon"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/><path d="M9.5 12.2l1.8 1.8 3.7-4"/></svg>
-        </span>
-        <div>
-          <h2 class="heading">14-day full refund. Cancel in one click.</h2>
-          <p class="body">Listen for two weeks. If your daily show doesn’t earn a spot in your day, email us or click cancel in settings for a full refund—no calls, no hoops.</p>
-        </div>
-      </section>
-
-      <section class="cart-section" aria-label="Billing frequency">
-        <div class="plan-grid">
-          <button type="button" class="plan-card" data-act="checkout-plan" data-value="annual" aria-pressed="${!p.monthly}">
-            <strong>Annual</strong><span class="body">$120/year · $10/month equivalent</span>
-          </button>
-          <button type="button" class="plan-card" data-act="checkout-plan" data-value="monthly" aria-pressed="${p.monthly}" ${state.offer.monthly_available ? '' : 'disabled'}>
-            <strong>Monthly</strong><span class="body">$15/month</span>
-          </button>
-        </div>
-      </section>
-
-      <figure class="primary-card proof-quote" aria-label="Listener review">
-        <figcaption class="body meta"><strong>${esc(review.author)}</strong> · ${esc(review.context)}</figcaption>
+      ${planCards(state.offer, checkoutBilling)}
+      ${review ? `<figure class="proof-quote" aria-label="Listener review">
         <blockquote class="body">“${esc(review.quote)}”</blockquote>
-        <p class="body meta proof-badge">${esc(review.badge)}</p>
-      </figure>
-
-      <section class="primary-card final-summary" aria-label="Order summary">
-        <dl class="summary-details body">
-          <div><dt>${p.monthly ? 'Monthly' : 'Annual'} show</dt><dd>${formatMoney(p.totalCents)}${p.suffix}</dd></div>
-          <div class="summary-total">
-            <dt>Total due today</dt>
-            <dd>${formatMoney(p.totalCents)} <span class="meta">(${p.monthly ? 'renews monthly' : 'renews in 12 months'} · cancel anytime)</span></dd>
-          </div>
-        </dl>
-        <p class="body delivery-row">
-          <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>
-          <span>Episode 1 link and private RSS arrive at <strong>${esc(deliveryEmail)}</strong> when your first episode is ready.</span>
-        </p>
-      </section>
+        <figcaption class="body meta">${esc(review.author)} · ${esc(review.context)}</figcaption>
+      </figure>` : ''}
+      <p class="body meta">Use ${esc(deliveryEmail)} to sign in after checkout.</p>
     </div>`,
-    `${button(`Start My Daily Show — ${formatMoney(p.totalCents)}${p.suffix}`, 'pay', 'button full')}
-     <p class="body meta action-note">Encrypted checkout · Same flat rate for everyone · 14-day refund guarantee</p>`,
+    checkoutActions(),
   );
 }
 
@@ -891,8 +848,8 @@ function testCheckout() {
   const p = pricingBreakdown();
   frame(`<h1 class="heading">Test checkout</h1>
     <section class="primary-card checkout-card">
-      <h2 class="heading">${esc(resolvedShowName())}</h2>
-      <p class="body">${formatMoney(p.totalCents)}${p.suffix} (Annual)</p>
+      <h2 class="heading">${esc(state.preview?.content?.name || "Your daily show")}</h2>
+      <p class="body">${formatMoney(p.totalCents)}${p.suffix} (${p.monthly ? 'Monthly' : 'Annual'})</p>
       <p class="body">Simulate a successful subscription. No card or payment is required.</p>
       ${button('Complete test checkout', 'confirm-test', 'button full')}
       ${button('Return to offer', 'cancel-test', 'link-button')}
@@ -933,6 +890,11 @@ function login() {
 
 function activation() {
   app.innerHTML = listener(state.library, selectedEpisode);
+  if (state.canUpgrade) {
+    const prices = planPrices(state.offer);
+    app.querySelector('.subscription-actions').insertAdjacentHTML('afterbegin',
+      button('Switch to annual · Save ' + formatMoney(prices.savings) + '/year', 'annual-upgrade', 'link-button'));
+  }
   if (state.offer.mobileTest) {
     app.querySelector('[data-act="billing"]').textContent = 'Test subscription';
   }
@@ -1001,7 +963,7 @@ function editTopics() {
     <p class="body">Choose up to ${LIBRARY_TOPIC_LIMIT} topics for future episodes.
       <span class="topic-count" role="status">${ids.length} of ${LIBRARY_TOPIC_LIMIT} selected</span>
     </p>
-    ${topicPicker(false)}
+    ${topicPicker()}
     <div class="body live-error" role="alert"></div>
     <div class="actions">
       ${button('Cancel', 'cancel-topics', 'button secondary')}
@@ -1040,6 +1002,131 @@ async function saveTopics() {
   }
 }
 
+// Track elapsed playback separately from the seek position. The server only counts
+// completed listening after receiving the corresponding played time.
+const playback = new WeakMap();
+
+function playbackState(audio) {
+  if (!playback.has(audio)) playback.set(audio, {
+    wall: performance.now(), position: audio.currentTime, seconds: 0, sent: 0, chain: Promise.resolve(),
+  });
+  return playback.get(audio);
+}
+
+function sendPlayback(audio, state, opening = false) {
+  const id = audio.dataset.mediaId;
+  if (!state?.library?.episodes.some(ep => ep.id === id && ep.audio)) return;
+  const entry = playbackState(audio);
+  if (!opening && !entry.seconds) return;
+  const seconds = Math.min(60, entry.seconds);
+  entry.seconds -= seconds;
+  const position = audio.currentTime;
+  entry.chain = entry.chain.then(async () => {
+    const result = await api('/api/progress', { id, seconds: position, playedSeconds: seconds });
+    if (state?.library && result.advocacy) {
+      const changed = state.library.advocacy?.eligible !== result.advocacy.eligible;
+      state.library.advocacy = result.advocacy;
+      if (changed) refreshGiftCard();
+    }
+  }).catch(() => { entry.seconds = Math.min(60, entry.seconds + seconds); });
+}
+
+app.addEventListener('playing', event => {
+  const audio = event.target;
+  if (!audio.matches('audio.tracked-audio')) return;
+  const entry = playbackState(audio);
+  entry.wall = performance.now();
+  entry.position = audio.currentTime;
+  sendPlayback(audio, state, true);
+}, true);
+
+app.addEventListener('timeupdate', event => {
+  const audio = event.target;
+  if (!audio.matches('audio.tracked-audio')) return;
+  const entry = playbackState(audio);
+  const now = performance.now();
+  const elapsed = Math.max(0, (now - entry.wall) / 1000);
+  const delta = audio.currentTime - entry.position;
+  if (!audio.paused && !audio.seeking && delta > 0 && delta <= elapsed + 1)
+    entry.seconds += Math.min(delta, elapsed);
+  entry.wall = now;
+  entry.position = audio.currentTime;
+  if (entry.seconds >= 10) sendPlayback(audio, state);
+}, true);
+
+app.addEventListener('seeking', event => {
+  const audio = event.target;
+  if (!audio.matches('audio.tracked-audio')) return;
+  const entry = playbackState(audio);
+  entry.wall = performance.now();
+  entry.position = audio.currentTime;
+}, true);
+
+for (const eventName of ['pause', 'ended']) app.addEventListener(eventName, event => {
+  const audio = event.target;
+  if (audio.matches('audio.tracked-audio')) sendPlayback(audio, state);
+}, true);
+
+function refreshGiftCard() {
+  const current = state.library?.episodes.find(ep => ep.id === selectedEpisode && ep.audio) ||
+    state.library?.episodes.find(ep => ep.audio);
+  const card = app.querySelector('.gift-card');
+  if (card) card.remove();
+  const markup = giftCard(state.library?.advocacy, current);
+  if (markup) app.querySelector('.listening')?.insertAdjacentHTML('afterend', markup);
+}
+
+async function shareClip(id) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'topic-editor';
+  dialog.innerHTML = `<h2 class="heading">Share your clip</h2>
+    <p class="body">Create a public 30-second clip with your show name and first name, if provided. Your private feed stays private.</p>
+    <button class="body button" data-act="publish-clip">Create public clip</button>
+    <button class="body link-button" data-act="close-share">Close</button>
+    <div class="body share-result" role="status"></div>`;
+  dialog.dataset.episode = id;
+  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  app.append(dialog);
+  dialog.showModal();
+}
+
+async function publishClip(button) {
+  const dialog = button.closest('dialog');
+  button.disabled = true;
+  const result = dialog.querySelector('.share-result');
+  try {
+    const { url, minutes } = await api('/api/share', { episode: dialog.dataset.episode });
+    result.replaceChildren();
+    const message = document.createElement('textarea');
+    message.rows = 6;
+    message.setAttribute('aria-label', 'Edit your share message');
+    message.value = 'I’ve been listening to a ' + minutes + '-minute daily podcast generated just for what I’m trying to learn right now. This clip stood out—you can try your own free for 14 days (and we each get a month free if you stick with it): ' + url;
+    const field = document.createElement('input');
+    field.value = url;
+    field.readOnly = true;
+    field.setAttribute('aria-label', 'Public clip link');
+    const copy = document.createElement('button');
+    copy.className = 'body button secondary';
+    copy.textContent = 'Copy share text';
+    copy.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(message.value); copy.textContent = 'Copied'; }
+      catch { message.select(); }
+    });
+    result.append(message, field, copy);
+    if (navigator.share) {
+      const share = document.createElement('button');
+      share.className = 'body button secondary';
+      share.textContent = 'Share';
+      share.addEventListener('click', () => void navigator.share({ text: message.value }).catch(() => {}));
+      result.append(share);
+    }
+    button.hidden = true;
+  } catch (problem) {
+    result.textContent = problem.message;
+    button.disabled = false;
+  }
+}
+
 async function refreshLibrary() {
   try {
     const next = await api('/api/session');
@@ -1051,6 +1138,7 @@ async function refreshLibrary() {
     const previous = state.library.episodes[0];
     const current = next.library.episodes[0];
     apply(next);
+    refreshGiftCard();
     const edit = app.querySelector('[data-act="edit-topics"]');
     if (edit) edit.hidden = !next.library.topics?.canEdit;
     if (current?.status !== previous?.status || current?.id !== previous?.id) {
@@ -1072,10 +1160,13 @@ async function refreshLibrary() {
   }
 }
 
+/* Restore with the daily alert controls in privacy().
+    <p class="body">If you opt in to text alerts, we save your number, preferred channel and consent for daily episode links. Reply STOP to opt out of messages.</p>
+*/
 function privacy() {
   app.innerHTML = `${header()}<main class="privacy-panel">
     <h1 class="heading">Privacy and data</h1>
-    <p class="body">Your choices and preview are saved in a private session on this browser. After checkout, we use your email for delivery, sign-in, and account access.</p>
+    <p class="body">Your choices and preview are saved in a private session on this browser. We use your email for your preview link, delivery, sign-in and account access. You can opt out of follow-ups at any time.</p>
     <p class="body">Optional analytics are off by default. We keep operational records for preview generation and recovery. Optional analytics exclude your email, transcripts and source content.</p>
     <label class="body consent"><input id="analytics-consent" type="checkbox" ${state.consent ? 'checked' : ''}><span>Allow optional product analytics for funnel and listening measurement.</span></label>
     <section class="section-divider">
@@ -1094,7 +1185,6 @@ const pages = {
   outcome,
   taste,
   schedule,
-  frustrations,
   focusPrompt,
   tasteTest,
   email: emailStep,
@@ -1104,6 +1194,7 @@ const pages = {
   activation,
   confirmation,
   privacy,
+  pricing,
 };
 
 function showGoals() {
@@ -1113,11 +1204,12 @@ function showGoals() {
 }
 
 function navigate(next, replace = false) {
+  cancelTaste?.();
   clearTimeout(pollTimer);
-  clearTimeout(autoAdvanceTimer);
   topicDraft = undefined;
   if (next === 'landing') next = firstStep;
   if (next === 'results') next = 'checkout';
+  if (next === 'frustrations' || next === 'outcome') next = 'taste';
   if (!state.locked && funnel.includes(next)) {
     if (!profile.goal) next = firstStep;
     else if (next !== firstStep && (!profile.topics.length || profile.topics.length > INITIAL_TOPIC_LIMIT)) next = 'topics';
@@ -1126,7 +1218,10 @@ function navigate(next, replace = false) {
     next === firstStep && replace && (location.hash === '#sample' || location.pathname === '/sample');
   const focusGoals =
     next === firstStep && (screen === 'topics' || (replace && location.hash === '#motivation'));
-  const route = showSample ? '/#sample' : focusGoals ? '/#motivation' : routes[next] || '/start';
+  let route = routes[next] || '/start';
+  if (showSample) route = '/#sample';
+  if (focusGoals) route = '/#motivation';
+  if (next === 'pricing' && location.pathname === '/pricing') route += location.search;
   history[replace ? 'replaceState' : 'pushState']({ screen: next }, '', route);
   screen = next;
   opened = Date.now();
@@ -1144,10 +1239,11 @@ function navigate(next, replace = false) {
   }
   eventStep('page_viewed');
   if (funnel.includes(screen)) eventStep('funnel_step_viewed');
-  if (next === 'checkout') track('offer_viewed');
+  if (next === 'checkout') track('offer_viewed', { billing: checkoutBilling });
 }
 
 function resume() {
+  if (location.pathname === '/pricing') return 'pricing';
   if (location.pathname === '/privacy') return 'privacy';
   if (location.pathname === '/subscription/confirmation') return 'confirmation';
   if (state.library) return 'activation';
@@ -1194,7 +1290,8 @@ function handleError(problem) {
 
 function saveDraft() {
   clearTimeout(saveTimer);
-  if (saving || state.locked || state.legacy || !profile.time) return;
+  if (saving || state.locked || state.legacy) return;
+  if (screen === 'email' && profile.email && !isValidEmail(profile.email)) return;
   saveTimer = setTimeout(() => {
     const step = screen;
     const draft = structuredClone(profile);
@@ -1259,7 +1356,12 @@ function choose(element) {
   const selected = group === 'topics' && topicDraft ? topicDraft : profile[group];
   const limit = topicDraft ? LIBRARY_TOPIC_LIMIT : limits[group];
   const scope = element.closest('dialog') || app;
-  if (Array.isArray(selected)) {
+  if (group === 'frustrations') {
+    profile.frustrations = selected.includes(value) ? [] : [value];
+    scope.querySelectorAll('[data-group="frustrations"]').forEach(btn => {
+      btn.setAttribute('aria-pressed', String(profile.frustrations.includes(btn.dataset.value)));
+    });
+  } else if (Array.isArray(selected)) {
     const index = selected.indexOf(value);
     if (index !== -1) selected.splice(index, 1);
     else if (selected.length < limit) selected.push(value);
@@ -1268,8 +1370,12 @@ function choose(element) {
       return;
     }
     element.setAttribute('aria-pressed', String(index === -1));
-    if (group === 'topics')
+    if (group === 'topics') {
       scope.querySelector('.topic-count').textContent = `${selected.length} of ${limit} selected`;
+      scope.querySelectorAll('[data-group="topics"]').forEach(btn => {
+        btn.setAttribute('aria-pressed', String(selected.includes(btn.dataset.value)));
+      });
+    }
     if (group === 'concepts')
       scope.querySelector('.concept-count').textContent = `${selected.length} of ${limit} selected`;
   } else {
@@ -1278,11 +1384,10 @@ function choose(element) {
     profile[group] = group === 'duration' ? Number(value) : value;
     if (group === 'routine') {
       const routine = ROUTINES.find((item) => item.id === value);
-      const desc = app.querySelector('#routine-description');
       const timeInput = app.querySelector('#time');
-      if (desc && routine) desc.textContent = routine.desc;
       if (routine && timeInput) {
         profile.time = routine.time;
+        timeInput.disabled = false;
         timeInput.value = routine.time;
       }
     }
@@ -1293,14 +1398,14 @@ function choose(element) {
     return;
   }
   showError(group === 'topics' && selected.length > limit ? 'Keep up to three topics to continue.' : '');
+  if (screen === 'schedule') app.querySelector('#schedule-hint').textContent = scheduleHint();
   updateContinue();
   saveDraft();
 
   // Auto-advance single-select steps
   if (screen === 'motivation' && group === 'goal') {
     switcherGoal = value;
-    clearTimeout(autoAdvanceTimer);
-    autoAdvanceTimer = setTimeout(() => void transition('next'), 90);
+    void transition('next');
   }
 }
 
@@ -1316,7 +1421,6 @@ async function buildLikeThis(goal, style) {
     }
     profile.goal = goal;
     profile.style = style;
-    stylePreFilled = true;
     const saved = await saveProfile(profile, 'topics');
     apply(saved);
     navigate('topics');
@@ -1360,11 +1464,10 @@ async function transition(action) {
     ? funnel[funnel.indexOf(screen) + (action === 'back' ? -1 : 1)] : null;
   // Render ordinary questionnaire steps immediately and serialize their saves.
   // Generation and concept selection still wait for the server's response.
-  const quickSteps = ['topics', 'outcome', 'taste', 'schedule', 'frustrations', 'focusPrompt'];
-  if (state.started && !state.locked && quickSteps.includes(screen) &&
+  const quickSteps = funnel.slice(0, funnel.indexOf('tasteTest'));
+  if ((state.started || screen === firstStep) && !state.locked && quickSteps.includes(screen) &&
       quickSteps.includes(destination) && (action === 'back' || canContinue())) {
     clearTimeout(saveTimer);
-    clearTimeout(autoAdvanceTimer);
     const from = screen;
     const draft = structuredClone(profile);
     const version = navigationSaveVersion;
@@ -1372,6 +1475,7 @@ async function transition(action) {
     pendingSave = pendingSave.then(async () => {
       if (version !== navigationSaveVersion) return;
       state = await saveProfile(draft, destination);
+      if (from === firstStep && destination === 'topics') track('funnel_started');
     }).catch((problem) => {
       if (version !== navigationSaveVersion) return;
       navigationSaveVersion++;
@@ -1387,9 +1491,13 @@ async function transition(action) {
     return;
   }
   const startingScreen = screen;
+  const generateButton = screen === 'email' && action === 'next' && app.querySelector('[data-act="next"]');
+  if (generateButton) {
+    generateButton.disabled = true;
+    generateButton.textContent = 'Saving your show…';
+  }
   saving = true;
   clearTimeout(saveTimer);
-  clearTimeout(autoAdvanceTimer);
   const form = app.querySelector('#login-form');
   const submit = form?.querySelector('button');
   if (submit) submit.disabled = true;
@@ -1410,27 +1518,11 @@ async function transition(action) {
     } else if (action === 'next' || action === 'back') {
       if (state.locked || (action === 'next' && !canContinue())) return;
       const next = funnel[funnel.indexOf(screen) + (action === 'back' ? -1 : 1)];
-      if (screen === firstStep && !state.started) {
-        state = await api('/api/start', {});
-        track('funnel_started');
-      }
       if (next === 'generate') {
         eventStep('funnel_step_completed');
         eventStep('funnel_completed');
-        try {
-          const result = await api('/api/preview', { profile, revision: state.revision, followups });
-          demoGeneration = false;
-          apply(result);
-          navigate('generate');
-        } catch (problem) {
-          if (problem.status === 503) {
-            if (problem.state) apply(problem.state);
-            demoGeneration = true;
-            navigate('generate');
-          } else {
-            throw problem;
-          }
-        }
+        apply(await api('/api/preview', { profile, revision: state.revision, followups }));
+        navigate('generate');
       } else {
         const result = await saveProfile(profile, next);
         eventStep(action === 'back' ? 'funnel_step_back' : 'funnel_step_completed');
@@ -1448,14 +1540,14 @@ async function transition(action) {
       app.querySelector('#gift-status').textContent = 'Check ' + profile.email + ' for your activation link.';
     } else if (action === 'pay') {
       if (state.offer.mobileTest) return testCheckout();
-      track('checkout_started');
+      track('checkout_started', { billing: checkoutBilling });
       const { url } = await api('/api/checkout', { billing: checkoutBilling });
       location.assign(url);
     } else if (action === 'cancel-test') {
       app.querySelector('.back').dataset.act = 'back';
       navigate('checkout', true);
     } else if (action === 'confirm-test' && state.offer.mobileTest) {
-      track('checkout_started');
+      track('checkout_started', { billing: checkoutBilling });
       const { url } = await api('/api/checkout', { billing: checkoutBilling });
       location.assign(url);
     } else if (action === 'send-code' || action === 'resend') {
@@ -1476,6 +1568,9 @@ async function transition(action) {
       if (state.offer.mobileTest) return showError('Test subscription · No charges or automatic renewals.');
       const { url } = await api('/api/billing', {});
       location.assign(url);
+    } else if (action === 'annual-upgrade') {
+      const { url } = await api('/api/billing/annual', {});
+      location.assign(url);
     } else if (action === 'cancel-subscription') {
       if (state.offer.mobileTest) return showError('Test subscription · No charges or automatic renewals.');
       const { url } = await api('/api/billing/cancel', {});
@@ -1489,6 +1584,10 @@ async function transition(action) {
   } finally {
     saving = false;
     if (submit) submit.disabled = false;
+    if (generateButton?.isConnected) {
+      generateButton.textContent = 'See my custom show →';
+      updateContinue();
+    }
   }
 }
 
@@ -1502,7 +1601,12 @@ app.addEventListener('click', async (event) => {
     track('cta_activated', { cta_id: act, step_id: screen });
   }
   if (act === 'choose') return choose(element);
-  if (act === 'retry-taste') return loadConcepts();
+  if (act === 'starter') {
+    const input = app.querySelector('#focus-prompt');
+    input.value = element.textContent;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    return;
+  }
   if (act === 'switch-goal') {
     switcherGoal = value;
     rerenderSwitcher();
@@ -1527,20 +1631,81 @@ app.addEventListener('click', async (event) => {
   if (act === 'clip-toggle') {
     return toggleClipAudio(value, element);
   }
+/* Restore with the messaging controls.
+  if (act === 'verify-sms') {
+    const status = app.querySelector('#recovery-status');
+    const code = app.querySelector('#recovery-code');
+    const phone = app.querySelector('#recovery-phone');
+    if (!isValidEmail(profile.email) || !app.querySelector('#recovery-consent').checked) {
+      status.textContent = 'Enter your email and agree to text reminders first.';
+      return;
+    }
+    element.disabled = true;
+    try {
+      clearTimeout(saveTimer);
+      await pendingSave;
+      state = await saveProfile(profile, 'email');
+      const result = await api('/api/recovery-sms', {
+        phone: phone.value.replace(/[ .()-]/g, ''), code: code.value, consent: true,
+      });
+      if (result.verified) {
+        state.smsVerified = true;
+        status.textContent = 'Text reminders are on. Reply STOP to opt out.';
+        element.hidden = true;
+        code.parentElement.hidden = true;
+        phone.readOnly = true;
+      } else {
+        code.parentElement.hidden = false;
+        element.textContent = 'Verify number';
+        status.textContent = 'Enter the code we sent.';
+        code.focus();
+      }
+    } catch (problem) {
+      status.textContent = problem.message;
+    } finally {
+      element.disabled = false;
+    }
+    return;
+  }
   if (act === 'alert-channel') {
+    if (profile.alertChannel === value) return;
     profile.alertChannel = value === 'whatsapp' ? 'whatsapp' : 'sms';
+    app.querySelector('#alert-method').textContent = value === 'sms' ? 'SMS' : 'WhatsApp';
+    app.querySelector('#alert-consent').checked = false;
+    updatePhone();
     app.querySelectorAll('[data-act="alert-channel"]').forEach((btn) => {
       btn.setAttribute('aria-pressed', String(btn.dataset.value === profile.alertChannel));
     });
     saveDraft();
     return;
   }
+*/
   if (act === 'checkout-plan') {
-    checkoutBilling = value === 'monthly' ? 'monthly' : 'annual';
-    checkout();
-    wireMedia();
+    checkoutBilling = value;
+    app.querySelectorAll('[data-act="checkout-plan"]').forEach(card => {
+      card.setAttribute('aria-pressed', String(card === element));
+    });
+    app.querySelector('.actions').innerHTML = checkoutActions();
     return;
   }
+  if (act === 'gift-return') {
+    try {
+      apply(await api('/api/session'));
+      navigate(state.step, true);
+    } catch (problem) { handleError(problem); }
+    return;
+  }
+  if (act === 'gift-subscribe') {
+    try {
+      apply(await api('/api/gift/subscribe', {}));
+      state.canReturnToGift = true;
+      navigate('checkout');
+    } catch (problem) { handleError(problem); }
+    return;
+  }
+  if (act === 'share-clip') return shareClip(value);
+  if (act === 'close-share') return element.closest('dialog').close();
+  if (act === 'publish-clip') return publishClip(element);
   if (act === 'edit-topics') return editTopics();
   if (act === 'cancellation-reason') return selectCancellationReason(element);
   if (act === 'cancel-topics') return element.closest('dialog').close();
@@ -1558,12 +1723,12 @@ app.addEventListener('click', async (event) => {
   }
   if (act === 'login') return navigate('login');
   if (act === 'play') {
-    if (state.library && value !== app.querySelector('audio')?.dataset.mediaId) {
+    if (state.library && value !== app.querySelector('audio.tracked-audio')?.dataset.mediaId) {
       selectedEpisode = value;
       navigate('activation', true);
       app.querySelector('.listening .player')?.scrollIntoView({ block: 'nearest' });
     }
-    const audio = element.closest('.offer-preview')?.querySelector('audio') || app.querySelector('audio');
+    const audio = element.closest('.offer-preview')?.querySelector('audio') || app.querySelector('audio.tracked-audio');
     if (!audio) return;
     if (audio.paused)
       await audio.play().catch(() => showError('Unable to play this episode. Please try again.'));
@@ -1571,11 +1736,13 @@ app.addEventListener('click', async (event) => {
     return;
   }
   if (act === 'feedback') {
-    const id = app.querySelector('audio').dataset.mediaId;
+    const id = app.querySelector('.listening audio').dataset.mediaId;
     try {
       const updated = await api('/api/feedback', { id, value });
       const current = state.library.episodes.find((ep) => ep.id === id);
       Object.assign(current, updated);
+      if (updated.advocacy) state.library.advocacy = updated.advocacy;
+      refreshGiftCard();
       app.querySelectorAll('[data-act=feedback]').forEach((btn) => {
         const active = btn.dataset.value === 'save' ? updated.saved : updated.feedback === btn.dataset.value;
         btn.setAttribute('aria-pressed', String(active));
@@ -1624,11 +1791,13 @@ app.addEventListener('input', (event) => {
   const { id, value } = event.target;
   if (id === 'followups') {
     followups = event.target.checked;
+    saveDraft();
   } else if (id === 'topic-search') {
     topicQuery = value;
     filterTopics();
   } else if (id === 'time') {
     profile.time = value;
+    app.querySelector('#schedule-hint').textContent = scheduleHint();
     updateContinue();
     saveDraft();
   } else if (id === 'listener-name') {
@@ -1636,6 +1805,9 @@ app.addEventListener('input', (event) => {
     saveDraft();
   } else if (id === 'focus-prompt') {
     profile.focusPrompt = value;
+    app.querySelectorAll('[data-act="starter"]').forEach(btn => {
+      btn.setAttribute('aria-pressed', String(btn.textContent === value));
+    });
     const count = value.trim().length;
     const remaining = Math.max(0, PROMPT_MIN_LENGTH - count);
     const counter = app.querySelector('#prompt-counter');
@@ -1650,22 +1822,52 @@ app.addEventListener('input', (event) => {
     saveDraft();
   } else if (id === 'lead-email') {
     profile.email = value.trim();
-    const reassurance = app.querySelector('#email-reassurance');
-    if (reassurance) {
-      reassurance.innerHTML = isValidEmail(profile.email)
-        ? `Episode 1 will be sent to <strong>${esc(profile.email)}</strong>`
-        : 'Episode 1 will be sent to your inbox as soon as your show is ready.';
-    }
     updateContinue();
     saveDraft();
-  } else if (id === 'alert-phone') {
-    profile.alertPhone = value;
-    saveDraft();
+  /* Restore with the daily alert controls.
+  } else if (id === 'alert-phone' || id === 'alert-consent') {
+    if (id === 'alert-phone') app.querySelector('#alert-consent').checked = false;
+    updatePhone();
+  */
   }
 });
 
+/* Restore with the daily alert controls.
+function updatePhone() {
+  phoneDraft = app.querySelector('#alert-phone').value.trim();
+  validPhone = isValidPhone(phoneDraft);
+  alertConsent = app.querySelector('#alert-consent').checked;
+  profile.alertPhone = validPhone && alertConsent ? phoneDraft : '';
+  profile.alertConsent = !!profile.alertPhone;
+  app.querySelector('#phone-hint').textContent = !phoneDraft ? '' : !validPhone
+    ? 'Enter a valid mobile number or clear the field.'
+    : alertConsent ? '' : 'Confirm your consent or clear the number to continue.';
+  updateContinue();
+  saveDraft();
+}
+
+*/
 app.addEventListener('change', async (event) => {
   const field = event.target;
+  if (field.hasAttribute('data-publication')) {
+    try {
+      state.library.testimonial = await api('/api/testimonial/publication', { publish: field.checked });
+    } catch (problem) {
+      field.checked = state.library.testimonial.published;
+      handleError(problem);
+    }
+  }
+  if (field.dataset.advocate) {
+    const perks = state.library.advocacy.perks;
+    const values = { voice: perks.voice, format: perks.format, [field.dataset.advocate]: field.checked };
+    try {
+      const updated = await api('/api/advocate/preferences', values);
+      state.library.advocacy = { ...state.library.advocacy, ...updated };
+    } catch (problem) {
+      field.checked = perks[field.dataset.advocate];
+      handleError(problem);
+    }
+  }
   if (field.id === 'analytics-consent') {
     try {
       state.consent = (await api('/api/consent', { enabled: field.checked })).consent;
@@ -1677,6 +1879,37 @@ app.addEventListener('change', async (event) => {
 });
 
 app.addEventListener('submit', (event) => {
+  if (event.target.id === 'rename-show') {
+    event.preventDefault();
+    const form = event.target;
+    const submit = form.querySelector('button');
+    const status = form.querySelector('[role="status"]');
+    submit.disabled = true;
+    api('/api/show/name', { name: form.elements.title.value })
+      .then(({ name }) => {
+        state.library.show.name = name;
+        if (state.preview?.content) state.preview.content.name = name;
+        form.elements.title.value = name;
+        app.querySelector('.listener .show-card .show-identity .heading').textContent = name;
+        status.textContent = 'Title saved.';
+      })
+      .catch(error => { status.textContent = error.message; })
+      .finally(() => { submit.disabled = false; });
+    return;
+  }
+  if (event.target.id === 'gift-pass-form') {
+    event.preventDefault();
+    const form = event.target;
+    const buttons = form.querySelectorAll('button');
+    buttons.forEach(button => button.disabled = true);
+    api('/api/gift-pass', { months: Number(event.submitter?.value), email: form.elements.email.value })
+      .then(({ url }) => location.assign(url))
+      .catch(error => {
+        showError(error.message, form);
+        buttons.forEach(button => button.disabled = false);
+      });
+    return;
+  }
   if (event.target.id === 'cancellation-note-form') {
     event.preventDefault();
     void sendCancellationNote(event.target);
@@ -1688,6 +1921,7 @@ app.addEventListener('submit', (event) => {
 });
 
 window.addEventListener('popstate', async () => {
+  if (location.pathname === '/pricing') return navigate('pricing', true);
   if (state.locked) {
     const next = location.pathname === '/privacy'
       ? 'privacy'
@@ -1700,7 +1934,7 @@ window.addEventListener('popstate', async () => {
   }
   clearTimeout(saveTimer);
   await pendingSave;
-  const target = history.state?.screen || firstStep;
+  const target = history.state?.screen === 'frustrations' ? 'taste' : history.state?.screen || firstStep;
   if (['landing', 'privacy', 'login'].includes(target) || (target === firstStep && !state.started)) {
     navigate(target, true);
   } else if (funnel.includes(target) && funnel.indexOf(target) < funnel.indexOf('generate')) {
@@ -1757,7 +1991,6 @@ async function openSession() {
       if (styleParam) {
         profile.style = styleParam;
         switcherStyle = styleParam;
-        stylePreFilled = true;
       }
       apply(await saveProfile(profile, 'topics'));
       return navigate('topics', true);
@@ -1768,7 +2001,13 @@ async function openSession() {
       selectedEpisode = requested;
     }
     navigate(resume(), true);
-    if (requested && selectedEpisode === requested) {
+    const advocacy = state.library?.advocacy;
+    if (params.get('share') === '1' && advocacy?.eligible && advocacy.used < advocacy.limit) {
+      const useful = state.library.episodes.find(ep => ep.id === requested && ep.feedback === 'more') ||
+        state.library.episodes.find(ep => ep.feedback === 'more');
+      if (useful) void shareClip(useful.id);
+    }
+    if (requested && selectedEpisode === requested && !params.has('share')) {
       const audio = app.querySelector('.tracked-audio');
       if (audio) void audio.play().catch(() => audio.focus());
     }

@@ -30,3 +30,10 @@ After a cancellation or refund is confirmed, show one of two banners: `Canceled 
 Below the banner, offer one optional single-tap reason with no Submit button: `Not listening enough`, `Too generic or shallow`, `Wrong tone or voice`, `Missing topics I care about`, `Too expensive`, or `Just trying it out`. After the tap, replace the prompt with `Thanks — logged.` and offer an optional single-line note (`Want to add a quick note? (optional)`) with a quiet `Send` link.
 
 Store `reason_code` alongside `plan`, `days_active`, `episodes_completed`, and `useful_skip_ratio`. If more than 10% of refunds select the same reason, treat it as a prompt or generation defect to fix immediately—not a pricing problem.
+
+## On Annual Default + Savings
+Two tactical rules so Annual default lifts revenue instead of tanking checkout:
+
+Track ARPI (or revenue per checkout visitor), not raw conversion rate. Defaulting Annual almost always nudges raw checkout conversion down slightly while pushing revenue per visitor up significantly. Never revert to Monthly default just because conversion % dipped.
+
+Lead with the monthly equivalent, pair with exact savings: Display $10/mo large, Billed $120 once per year underneath, and a green Save $60 (4 months free) pill. That preserves the Annual-default lift without dropping a cold $120 wall on mobile users. (Also show the Monthly card clearly right beside it—hiding Monthly creates resentment and chargebacks.)

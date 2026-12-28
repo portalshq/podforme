@@ -27,7 +27,7 @@ function speechProvider() {
 
 const provider = speechProvider();
 
-function speak(key, script) {
+function speak(key, script, voice = 'marin') {
   return new Promise((resolve, reject) => {
     const model = process.env.OPENAI_VOICE_MODEL || 'gpt-realtime-2.1-mini';
     const ws = new WebSocket('wss://api.openai.com/v1/realtime?model=' + encodeURIComponent(model), {
@@ -56,7 +56,7 @@ function speak(key, script) {
               'Read the supplied script aloud exactly, once, as an engaging podcast host. Use natural pauses, thoughtful emphasis and a conversational pace. Speak only the script, with no additions or responses.',
             audio: {
               input: { turn_detection: null },
-              output: { format: { type: 'audio/pcm', rate: 24000 }, voice: 'marin' },
+              output: { format: { type: 'audio/pcm', rate: 24000 }, voice },
             },
           },
         });
@@ -102,12 +102,12 @@ function checkDuration(duration, expectedMinutes) {
     throw Error('The recording ended early.');
 }
 
-async function narrateWithProvider(script, job, expectedMinutes, output) {
+async function narrateWithProvider(script, job, expectedMinutes, output, voiceId) {
   const directory = await mkdtemp(join(tmpdir(), 'podforme-audio-'));
   try {
     const files = [];
     for (const text of sections(script)) {
-      const { audio } = await provider.generateSpeech({ text });
+      const { audio } = await provider.generateSpeech({ text, ...(voiceId ? { voiceId } : {}) });
       const filename = files.length + '.mp3';
       await writeFile(join(directory, filename), audio.bytes);
       files.push('file ' + filename);
@@ -134,10 +134,10 @@ async function narrateWithProvider(script, job, expectedMinutes, output) {
   }
 }
 
-export async function narrate(key, script, output, expectedMinutes, job) {
-  if (provider) return narrateWithProvider(script, job, expectedMinutes, output);
+export async function narrate(key, script, output, expectedMinutes, job, voiceId) {
+  if (provider) return narrateWithProvider(script, job, expectedMinutes, output, voiceId);
   const audio = [];
-  for (const section of sections(script)) audio.push(await speak(key, section));
+  for (const section of sections(script)) audio.push(await speak(key, section, voiceId));
   const pcm = Buffer.concat(audio);
   const duration = pcm.length / 48000;
   checkDuration(duration, expectedMinutes);

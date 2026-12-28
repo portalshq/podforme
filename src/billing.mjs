@@ -1,7 +1,11 @@
+import { monthlyPrice, annualPrice, giftPasses, refundDays } from './catalog.mjs';
+import { isValidEmail } from './editorial.mjs';
+
+import { activateReferral, invitation } from './advocacy.mjs';
 import Stripe from 'stripe';
 import { armReferrals } from './referral-events.mjs';
-import { stopDraft } from './lifecycle.mjs';
-import { randomUUID } from 'node:crypto';
+import { stopDraft, queuePass } from './lifecycle.mjs';
+import { randomUUID, randomInt } from 'node:crypto';
 import { db, hash, record, session, transaction, orderFor, activeOrder } from './store.mjs';
 import { enqueueEpisode, processQueue, generationAvailable } from './jobs.mjs';
 
@@ -19,8 +23,6 @@ const stripe = STRIPE_SECRET_KEY
   ? new Stripe(STRIPE_SECRET_KEY, { timeout: 20000, maxNetworkRetries: 1 })
   : null;
 const origin = APP_ORIGIN ? new URL(APP_ORIGIN).origin : '';
-const annualPrice = 12000;
-const monthlyPrice = 1500;
 const live = STRIPE_SECRET_KEY?.includes('_live_');
 
 const configured = !!(
@@ -42,6 +44,8 @@ export const offer = {
   annual_cents: annualPrice,
   monthly_cents: monthlyPrice,
   monthly_available: !!STRIPE_PRICE_ID,
+  passes: giftPasses,
+  refund_days: refundDays,
   currency: 'USD',
   cadence: 'year',
   available: configured && !!STRIPE_ANNUAL_PRICE_ID,
@@ -57,28 +61,80 @@ function checkPrice(item, expected) {
     item.id !== expected.price_id ||
     item.unit_amount !== expected.amount ||
     item.currency !== 'usd' ||
-    item.recurring?.interval !== (expected.price_id === STRIPE_ANNUAL_PRICE_ID ? 'year' : 'month') ||
+    item.recurring?.interval !== (expected.interval || (expected.price_id === STRIPE_ANNUAL_PRICE_ID ? 'year' : 'month')) ||
     item.recurring.interval_count !== 1
   )
     throw Error('The subscription price could not be verified.');
 }
 
-async function checkout(s, billing = 'annual') {
-  if (!offer.available || (await activeOrder(s.id))?.price_id === 'gift') throw unavailable();
+export async function beginGiftPass(months, email) {
+  const pass = giftPasses.find(item => item.months === months);
+  if (!pass || typeof email !== 'string' || !isValidEmail(email.trim())) throw Error('Select a pass and enter a valid recipient email.');
+  if (!configured || !origin.startsWith('https://')) throw unavailable();
+  const account = await stripe.accounts.retrieveCurrent();
+  if (account.id !== STRIPE_ACCOUNT_ID || (live && !account.charges_enabled)) throw unavailable();
+  const id = randomUUID();
+  const metadata = { product: 'podforme_gift_pass', attempt: id, account: STRIPE_ACCOUNT_ID };
+  await db.prepare("INSERT INTO gift_passes(id,email,months,amount,status) VALUES(?,?,?,?,'creating')")
+    .run(id, email.trim().toLowerCase(), months, pass.cents);
+  const checkout = await stripe.checkout.sessions.create({
+    mode: 'payment', client_reference_id: id, metadata,
+    integration_identifier: 'giftpass_' + Array.from({ length: 8 }, () => String.fromCharCode(97 + randomInt(26))).join(''),
+    adaptive_pricing: { enabled: false },
+    line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: pass.cents,
+      product_data: { name: 'PodForMe ' + months + '-month Gift Pass' } } }],
+    success_url: origin + '/pricing?gift=complete', cancel_url: origin + '/pricing',
+  }, { idempotencyKey: 'podforme-pass-' + id });
+  await db.prepare("UPDATE gift_passes SET checkout_id=?,status='open' WHERE id=? AND status='creating'").run(checkout.id, id);
+  return { url: checkout.url };
+}
+
+async function fulfillGiftPass(checkout) {
+  const pass = await db.prepare('SELECT * FROM gift_passes WHERE id=?').get(checkout.client_reference_id);
+  if (!pass || checkout.id !== pass.checkout_id || checkout.metadata?.attempt !== pass.id ||
+      checkout.metadata?.account !== STRIPE_ACCOUNT_ID || checkout.metadata?.product !== 'podforme_gift_pass' ||
+      checkout.mode !== 'payment' || checkout.status !== 'complete' || checkout.payment_status !== 'paid' ||
+      checkout.livemode !== live || checkout.currency !== 'usd' || checkout.amount_total !== pass.amount ||
+      checkout.amount_subtotal !== pass.amount) throw Error('Gift Pass payment could not be verified.');
+  await transaction(async () => {
+    const changed = await db.prepare("UPDATE gift_passes SET status='paid' WHERE id=? AND status='open'").run(pass.id);
+    if (!changed.changes) return;
+    await queuePass(pass);
+  });
+}
+
+async function lockedPrices(id) {
+  return await db.prepare('SELECT * FROM founding_advocates WHERE owner=?').get(id);
+}
+
+export async function offerFor(id) {
+  const lock = await lockedPrices(id);
+  if (!lock) return offer;
+  return { ...offer, annual_cents: lock.annual_amount, price_cents: lock.annual_amount,
+    monthly_cents: lock.monthly_amount, monthly_available: !!lock.monthly_price };
+}
+
+async function checkout(s, billing = 'annual', reactivate = false, giftConversion = false) {
+  if (!offer.available || ((await activeOrder(s.id))?.price_id === 'gift' && !giftConversion)) throw unavailable();
   if (!['annual', 'monthly'].includes(billing)) throw unavailable();
-  const selectedPrice = billing === 'monthly' ? STRIPE_PRICE_ID : STRIPE_ANNUAL_PRICE_ID;
-  const amount = billing === 'monthly' ? monthlyPrice : annualPrice;
+  const lock = await lockedPrices(s.id);
+  const selectedPrice = billing === 'monthly'
+    ? (lock ? lock.monthly_price : STRIPE_PRICE_ID)
+    : (lock ? lock.annual_price : STRIPE_ANNUAL_PRICE_ID);
+  const amount = billing === 'monthly' ? lock?.monthly_amount ?? monthlyPrice : lock?.annual_amount ?? annualPrice;
   if (!selectedPrice) throw unavailable();
   const account = await stripe.accounts.retrieveCurrent();
   if (account.id !== STRIPE_ACCOUNT_ID || (live && !account.charges_enabled)) throw unavailable();
   const prior = await orderFor(s.id);
-  if (prior?.subscription) throw Error('Sign in to manage your subscription.');
+  if (prior?.subscription && !(reactivate && lock && prior.status === 'canceled')) throw Error('Sign in to manage your subscription.');
   if (prior?.price_id !== selectedPrice && prior?.status === 'creating') throw pending();
   if (prior?.stripe_id && ['open', 'processing'].includes(prior.status)) {
     const existing = await stripe.checkout.sessions.retrieve(prior.stripe_id);
     if (existing.status === 'open') {
-      if (prior.price_id !== selectedPrice) throw pending();
-      return { url: existing.url };
+      if (prior.price_id === selectedPrice) return { url: existing.url };
+      // A buyer returning from Checkout may switch plans. Expire the old payment URL first.
+      await stripe.checkout.sessions.expire(prior.stripe_id);
+      await db.prepare("UPDATE orders SET status='expired' WHERE id=? AND status='open'").run(prior.id);
     }
     if (existing.status === 'complete') {
       await reconcileCheckout(prior, existing);
@@ -87,7 +143,7 @@ async function checkout(s, billing = 'annual') {
   }
 
   const plan = await stripe.prices.retrieve(selectedPrice);
-  checkPrice(plan, { price_id: selectedPrice, amount });
+  checkPrice(plan, { price_id: selectedPrice, amount, interval: billing === 'monthly' ? 'month' : 'year' });
   if (!plan.active || plan.livemode !== live) throw unavailable();
   const attempt = await transaction(async () => {
     const current = await orderFor(s.id);
@@ -100,12 +156,18 @@ async function checkout(s, billing = 'annual') {
     return await orderFor(s.id);
   });
   const savedProfile = JSON.parse(s.profile || '{}');
+  const giftEmail = giftConversion ? (await db.prepare(
+    'SELECT email FROM referral_claims WHERE recipient=? UNION ALL SELECT email FROM gift_passes WHERE recipient=?'
+  ).get(s.id, s.id))?.email : null;
+  const verifiedEmail = reactivate ? (await db.prepare(`SELECT email FROM orders WHERE session_id=?
+    AND subscription IS NOT NULL AND email IS NOT NULL ORDER BY created DESC LIMIT 1`).get(s.id))?.email : null;
   const metadata = { product: 'podforme', attempt: attempt.id, account: STRIPE_ACCOUNT_ID };
   const created = await stripe.checkout.sessions.create(
     {
+      // Stripe Checkout surfaces eligible wallets and Link using the account's dynamic payment methods.
       mode: 'subscription',
       client_reference_id: attempt.id,
-      ...(savedProfile.email ? { customer_email: savedProfile.email } : {}),
+      ...((verifiedEmail || giftEmail || savedProfile.email) ? { customer_email: verifiedEmail || giftEmail || savedProfile.email } : {}),
       line_items: [{ price: attempt.price_id, quantity: 1 }],
       metadata,
       subscription_data: { metadata, billing_mode: { type: 'flexible' } },
@@ -128,15 +190,15 @@ async function checkout(s, billing = 'annual') {
   return { url: created.url };
 }
 
-export async function beginCheckout(s, billing) {
+export async function beginCheckout(s, billing, reactivate = false, giftConversion = false) {
   try {
-    return await checkout(s, billing);
+    return await checkout(s, billing, reactivate, giftConversion);
   } catch (error) {
     throw error.status ? error : unavailable();
   }
 }
 
-function verifySubscription(order, sub) {
+function verifySubscription(order, sub, lock = null) {
   if (
     sub.metadata?.account !== STRIPE_ACCOUNT_ID ||
     sub.metadata?.product !== 'podforme' ||
@@ -149,18 +211,24 @@ function verifySubscription(order, sub) {
   )
     throw Error('The subscription does not match this show.');
   const item = sub.items.data[0].price;
-  if (STRIPE_ANNUAL_PRICE_ID && item.id === STRIPE_ANNUAL_PRICE_ID && order.price_id === STRIPE_PRICE_ID) {
-    checkPrice(item, { price_id: STRIPE_ANNUAL_PRICE_ID, amount: offer.annual_cents });
-  } else checkPrice(item, order);
+  // Price changes are verified against the recorded order or the permitted annual upgrade.
+  const annualId = lock?.annual_price || STRIPE_ANNUAL_PRICE_ID;
+  const monthlyId = lock?.monthly_price || STRIPE_PRICE_ID;
+  if (item.id === annualId && order.price_id === monthlyId) {
+    checkPrice(item, { price_id: annualId, amount: lock?.annual_amount ?? offer.annual_cents, interval: 'year' });
+  } else if (item.id === order.price_id) {
+    const annual = item.recurring?.interval === 'year';
+    checkPrice(item, { price_id: order.price_id, amount: order.amount, interval: annual ? 'year' : 'month' });
+  } else throw Error('The subscription price does not match this show.');
 }
 
 async function reconcile(order, subscriptionId, email) {
-  const sub = await stripe.subscriptions.retrieve(subscriptionId, { expand: ['latest_invoice'] });
-  verifySubscription(order, sub);
+  const sub = await stripe.subscriptions.retrieve(subscriptionId, { expand: ['latest_invoice', 'default_payment_method'] });
+  verifySubscription(order, sub, await lockedPrices(order.session_id));
   const invoice = sub.latest_invoice;
   const paid =
     invoice?.status === 'paid' &&
-    invoice.amount_paid > 0 &&
+    (invoice.amount_paid > 0 || (invoice.amount_due === 0 && invoice.total > 0 && invoice.starting_balance < 0)) &&
     invoice.currency === 'usd' &&
     invoice.customer === sub.customer;
   const expires = sub.items.data[0].current_period_end * 1000;
@@ -191,13 +259,16 @@ async function reconcile(order, subscriptionId, email) {
     );
     if (status === 'active') {
       await stopDraft(s.id);
+      const payment = sub.default_payment_method;
+      const fingerprint = payment?.customer === sub.customer ? payment.card?.fingerprint : null;
+      await activateReferral(s.id, fingerprint);
       const item = sub.items.data[0].price;
       if (item.id !== latest.price_id)
         await db.prepare('UPDATE orders SET price_id=?,amount=? WHERE id=?').run(item.id, item.unit_amount, latest.id);
       if (!latest.paid_invoice) {
-        await record(s, 'subscription_created', { plan_key: offer.plan_key }, 'server');
+        await record(s, 'subscription_created', { plan_key: item.recurring.interval === 'month' ? 'personal_monthly' : offer.plan_key }, 'server');
         const { ref } = JSON.parse(s.attribution);
-        if (ref && await db.prepare('SELECT 1 FROM referrals WHERE code=?').get(ref))
+        if (ref && await invitation(ref))
           await record(s, 'referral_converted', { share_id: hash(ref) }, 'server');
       }
       else if (invoice.id !== latest.paid_invoice)
@@ -228,7 +299,7 @@ async function reconcileCheckout(order, checkout) {
     checkout.id !== order.stripe_id ||
     checkout.mode !== 'subscription' ||
     checkout.status !== 'complete' ||
-    checkout.payment_status !== 'paid' ||
+    !['paid', 'no_payment_required'].includes(checkout.payment_status) ||
     checkout.livemode !== live ||
     checkout.currency !== 'usd' ||
     checkout.amount_subtotal !== order.amount ||
@@ -248,8 +319,8 @@ export async function confirmCheckout(s, id) {
   const order = await orderFor(s.id);
   if (!configured || !id || id !== order?.stripe_id)
     throw Error('We couldn’t find this checkout. Please sign in with your payment email.');
-  if (!await activeOrder(s.id)) await reconcileCheckout(order, await stripe.checkout.sessions.retrieve(id));
-  if (!await activeOrder(s.id)) throw pending();
+  if (!(await activeOrder(s.id))?.subscription) await reconcileCheckout(order, await stripe.checkout.sessions.retrieve(id));
+  if (!(await activeOrder(s.id))?.subscription) throw pending();
 }
 
 export async function cancellationFor(s, order) {
@@ -289,12 +360,15 @@ export async function manageBilling(s, annual = false, cancel = false) {
   if (!configured || !order?.customer) throw unavailable();
   let flow_data;
   if (annual) {
-    if (!STRIPE_ANNUAL_PRICE_ID || order.price_id !== STRIPE_PRICE_ID || order.cancel_at) throw unavailable();
+    const lock = await lockedPrices(s.id);
+    const monthlyId = lock?.monthly_price || STRIPE_PRICE_ID;
+    const annualId = lock?.annual_price || STRIPE_ANNUAL_PRICE_ID;
+    if (!annualId || order.price_id !== monthlyId || order.cancel_at) throw unavailable();
     const [sub, plan] = await Promise.all([
-      stripe.subscriptions.retrieve(order.subscription), stripe.prices.retrieve(STRIPE_ANNUAL_PRICE_ID),
+      stripe.subscriptions.retrieve(order.subscription), stripe.prices.retrieve(annualId),
     ]);
-    verifySubscription(order, sub);
-    checkPrice(plan, { price_id: STRIPE_ANNUAL_PRICE_ID, amount: offer.annual_cents });
+    verifySubscription(order, sub, lock);
+    checkPrice(plan, { price_id: annualId, amount: lock?.annual_amount ?? offer.annual_cents, interval: 'year' });
     if (!plan.active || plan.livemode !== live || sub.items.data[0].price.product !== plan.product) throw unavailable();
     flow_data = {
       type: 'subscription_update_confirm',
@@ -327,11 +401,16 @@ export async function handleWebhook(raw, signature) {
     throw Error('Incorrect payment account or mode.');
   if (await db.prepare('SELECT 1 FROM webhook_events WHERE id=?').get(event.id)) return;
   const object = event.data.object;
-  if (event.type === 'checkout.session.async_payment_failed') {
+  if (object.metadata?.product === 'podforme_gift_pass' && event.type.startsWith('checkout.session.')) {
+    if (event.type === 'checkout.session.async_payment_failed' || event.type === 'checkout.session.expired')
+      await db.prepare("UPDATE gift_passes SET status='failed' WHERE checkout_id=? AND status='open'").run(object.id);
+    else if (['checkout.session.completed', 'checkout.session.async_payment_succeeded'].includes(event.type) &&
+        object.payment_status === 'paid') await fulfillGiftPass(await stripe.checkout.sessions.retrieve(object.id));
+  } else if (event.type === 'checkout.session.async_payment_failed') {
     await db.prepare("UPDATE orders SET status='failed' WHERE stripe_id=? AND status IN ('open','processing') AND subscription IS NULL").run(object.id);
   } else if (['checkout.session.completed', 'checkout.session.async_payment_succeeded'].includes(event.type)) {
     const order = await db.prepare('SELECT * FROM orders WHERE stripe_id=?').get(object.id);
-    if (order && object.payment_status === 'paid')
+    if (order && ['paid', 'no_payment_required'].includes(object.payment_status))
       await reconcileCheckout(order, await stripe.checkout.sessions.retrieve(object.id));
     else if (order && event.type === 'checkout.session.completed')
       await db.prepare("UPDATE orders SET status='processing' WHERE id=? AND status='open'").run(order.id);
@@ -346,7 +425,7 @@ export async function handleWebhook(raw, signature) {
     const id =
       object.object === 'subscription' ? object.id : object.parent?.subscription_details?.subscription;
     const order = id && await db.prepare('SELECT * FROM orders WHERE subscription=?').get(id);
-    if (order) await reconcile(order, id, order.email);
+    if (order && (await orderFor(order.session_id))?.id === order.id) await reconcile(order, id, order.email);
   }
   await db.prepare('INSERT OR IGNORE INTO webhook_events(id,received) VALUES(?,?)').run(event.id, Date.now());
 }

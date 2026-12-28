@@ -20,6 +20,7 @@ const p = {
   practical: 'action',
   routine: 'morning',
   duration: 10,
+  time: '07:00',
   listenerName: 'Bryant’s Briefing',
   focusPrompt: 'Deciding whether to hire a sales lead or keep doing founder-led sales in Q2.',
   email: 'listener@example.org',
@@ -28,8 +29,10 @@ const p = {
 };
 test('profile validation rejects invalid choices, custom subjects, short prompts and missing listening preferences', () => {
   assert.ok(TOPICS.length >= 45);
-  assert.equal(PROGRESS_STEPS.length, 10);
-  assert.deepEqual(PROGRESS_STEPS.slice(-4), ['focusPrompt', 'tasteTest', 'email', 'checkout']);
+  assert.deepEqual(validateProfile({ ...p, frustrations: [] }, true).frustrations, []);
+  assert.deepEqual(PROGRESS_STEPS, [
+    'motivation', 'topics', 'outcome', 'taste', 'schedule', 'focusPrompt', 'tasteTest', 'email', 'checkout',
+  ]);
   assert.deepEqual(validateProfile(p, true), p);
   assert.throws(() => validateProfile({ ...p, topics: '' }));
   for (const changes of [
@@ -38,7 +41,8 @@ test('profile validation rejects invalid choices, custom subjects, short prompts
     { topics: ['bogus'] },
     { topics: [], custom: 'Astronomy' },
     { time: '24:00' },
-    { frustrations: [] },
+    { duration: null },
+    { time: '' },
     { focusPrompt: 'Too short' },
     { focusPrompt: 'x'.repeat(401) },
     { email: 'not-an-email' },

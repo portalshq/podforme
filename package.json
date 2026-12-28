@@ -12,7 +12,7 @@
     "start": "node --env-file-if-exists=.env.local src/server.mjs",
     "test": "node --test test/*.test.mjs && vitest run",
     "test:coverage": "vitest run --coverage",
-    "check": "node --check src/dev.mjs && node --check src/server.mjs && node --check src/database.mjs && node --check src/store.mjs && node --check src/scorecard.mjs && node --check src/program.mjs && node --check src/billing.mjs && node --check src/jobs.mjs && node --check src/login.mjs && node --check src/narration.mjs && node --check src/editorial.mjs && node --check src/cancellation.mjs && node --check vite.config.js && node --check vitest.config.js && node --check public/app.js && node --check public/episodes.js && node --check public/listener.js && node --check public/confirmation.js",
+    "check": "node --check src/dev.mjs && node --check src/server.mjs && node --check src/database.mjs && node --check src/store.mjs && node --check src/scorecard.mjs && node --check src/program.mjs && node --check src/billing.mjs && node --check src/jobs.mjs && node --check src/login.mjs && node --check src/narration.mjs && node --check src/editorial.mjs && node --check src/cancellation.mjs && node --check vite.config.js && node --check vitest.config.js && node --check public/app.js && node --check public/episodes.js && node --check public/listener.js && node --check public/confirmation.js && node --check src/lifecycle.mjs && node --check src/advocacy.mjs && node --check src/public-share.mjs && node --check src/listen-links.mjs && node --check src/referral-events.mjs",
     "scorecard": "node src/scorecard.mjs"
   },
   "dependencies": {
@@ -22,6 +22,7 @@
     "@js-temporal/polyfill": "0.5.1",
     "@libsql/client": "^0.18.0",
     "@portalshq/capability-audio": "0.1.0",
+    "@vercel/functions": "^4.0.8",
     "@vercel/oidc": "^6.0.8",
     "@vercel/oidc-aws-credentials-provider": "^4.0.8",
     "google-auth-library": "^11.4.1",

@@ -1,5 +1,7 @@
-import { episodeReady, day } from './lifecycle.mjs';
+import { shareStats } from './advocacy.mjs';
+import { episodeReady, day, sendPreviewBackup } from './lifecycle.mjs';
 import { randomUUID } from 'node:crypto';
+import { waitUntil } from '@vercel/functions';
 import { Temporal } from '@js-temporal/polyfill';
 import { join } from 'node:path';
 import { rm } from 'node:fs/promises';
@@ -183,8 +185,14 @@ async function contextFor(s, job, profile) {
   const weekend = Temporal.PlainDate.from(job.day).dayOfWeek === 6 &&
     !!await db.prepare('SELECT 1 FROM testimonials WHERE session_id=? AND received>?').get(s.id, Date.now() - 30 * day);
   if (weekend) profile.duration = 25;
+  const perks = (await shareStats(s.id)).perks;
   return {
     adaptation, weekend,
+    foundingFormat: perks?.format ? {
+      name: perks.formatName,
+      instructions: process.env.FOUNDING_PORTALS_FORMAT_INSTRUCTIONS || 'Use a concrete observation, an opposing interpretation and a practical experiment.',
+    } : null,
+    foundingVoice: !!perks?.voice && !!process.env.FOUNDING_VOICE_ID,
     show: saved ? { name: preview.name, cover: preview.cover } : publicShow(preview),
     next: saved ? null : preview.episodes[previous.length] || null,
     opening: previous.length ? null : preview.script,
@@ -225,7 +233,7 @@ async function runJob(table, job) {
       if (!preview) content.context = context;
       await checkpoint(content);
     }
-    const duration = await narrate(key, content.script, filepath, preview ? null : profile.duration, job);
+    const duration = await narrate(key, content.script, filepath, preview ? null : profile.duration, job, context?.foundingVoice ? process.env.FOUNDING_VOICE_ID : undefined);
     await transaction(async () => {
       if (!await session(s.id) || (!preview && !await activeOrder(s.id))) throw Error('The job is no longer active.');
       await db.prepare(`UPDATE ${table} SET status='ready',duration=?,error=NULL WHERE id=?`).run(duration, job.id);
@@ -241,6 +249,9 @@ async function runJob(table, job) {
         { outcome: 'succeeded', elapsed_ms: Date.now() - started, audio_seconds: Math.round(duration) },
         'server',
       );
+    });
+    if (preview) await sendPreviewBackup(s, job.id).catch(() => {
+      console.error('Could not send the preview backup link.');
     });
   } catch (error) {
     if (process.env.PODFORME_MOBILE_TEST === '1') console.error('Generation failed:', error.message.slice(0, 160));
@@ -262,25 +273,26 @@ async function runJob(table, job) {
 
 export async function processQueue() {
   if (!generationAvailable) return;
-  await armScheduler();
+  if (!process.env.VERCEL) await armScheduler();
   for (const table of ['previews', 'episodes']) {
     const rows = await db
       .prepare(`SELECT * FROM ${table} WHERE status='generating'
-        ${table === 'episodes' ? "AND (EXISTS (SELECT 1 FROM orders WHERE session_id=episodes.session_id AND status='active' AND expires>?) OR EXISTS (SELECT 1 FROM referrals WHERE recipient=episodes.session_id AND claimed+1209600000>?))" : ''}
+        ${table === 'episodes' ? "AND (EXISTS (SELECT 1 FROM orders WHERE session_id=episodes.session_id AND status='active' AND expires>?) OR EXISTS (SELECT 1 FROM referral_claims WHERE recipient=episodes.session_id AND gift_until>?) OR EXISTS (SELECT 1 FROM gift_passes WHERE recipient=episodes.session_id AND status='redeemed' AND expires>?))" : ''}
         ORDER BY created LIMIT 3`)
-      .all(...(table === 'episodes' ? [Date.now(), Date.now()] : []));
+      .all(...(table === 'episodes' ? [Date.now(), Date.now(), Date.now()] : []));
     for (const job of rows) {
       if (running.size >= 3) return;
       if (running.has(job.id)) continue;
       if (table === 'episodes' && !await activeOrder(job.session_id)) continue;
       if (running.has(job.id) || running.size >= 3) continue;
       running.add(job.id);
-      void runJob(table, job)
+      const work = runJob(table, job)
         .finally(() => {
           running.delete(job.id);
-          return processQueue();
+          if (!process.env.VERCEL) return processQueue();
         })
         .catch(() => console.error('PodForMe could not persist an episode or resume the queue.'));
+      if (process.env.VERCEL) waitUntil(work);
     }
   }
 }

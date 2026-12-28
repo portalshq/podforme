@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { once } from 'node:events';
 import Stripe from 'stripe';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { fallbackTasteConcepts } from '../src/editorial.mjs';
 test(
   'researched show, verified checkout, login, playback, feedback and access isolation',
   { timeout: 90000 },
@@ -85,7 +86,7 @@ test(
       await j('/api/event', { name: 'funnel_viewed' });
       s = await j('/api/start', {});
       assert.equal(s.step, 'motivation');
-      assert.deepEqual(s.editableSteps.slice(1, 4), ['motivation', 'topics', 'outcome']);
+      assert.deepEqual(s.editableSteps.slice(1, 5), ['motivation', 'topics', 'outcome', 'taste']);
       assert.ok(s.editableSteps.includes('schedule'));
       let p = {
         ...s.profile,
@@ -97,6 +98,7 @@ test(
         practical: 'action',
         routine: 'morning',
         duration: 5,
+        time: '07:00',
         timezone: 'America/New_York',
         listenerName: 'Bryant’s Briefing',
         focusPrompt: 'Deciding whether to hire a sales lead or keep doing founder-led sales in Q2.',
@@ -151,7 +153,17 @@ test(
       assert.equal(s.conceptOptions, undefined);
       await j('/api/taste-test', { revision: oldRevision }, 409);
       await j('/api/profile', { profile: { ...s.profile, concepts: [ids[0]] }, step: 'email', revision: s.revision }, 400);
+      // The browser can choose a local card if the generation response never arrives.
+      const topics = ['artificial-intelligence', 'future-of-work'];
+      s = await j('/api/profile', { profile: { ...s.profile, topics }, step: 'tasteTest', revision: s.revision });
+      const fallback = fallbackTasteConcepts(topics, s.revision);
+      const local = { ...s.profile, concepts: [fallback[0].id] };
+      s = await j('/api/profile', { profile: local, step: 'email', revision: s.revision });
+      assert.deepEqual(s.profile.conceptGuide, [fallback[0]]);
+      s = await j('/api/profile', { profile: s.profile, step: 'tasteTest', revision: s.revision });
+      assert.deepEqual(s.conceptOptions, fallback);
       s = await j('/api/profile', { profile: p, step: 'tasteTest', revision: s.revision });
+      await j('/api/profile', { profile: { ...p, concepts: local.concepts }, step: 'email', revision: s.revision }, 400);
       const fresh = await generateIdeas();
       assert.notEqual(fresh.conceptOptions[0].id, ids[0]);
       s = await j('/api/profile', {
@@ -254,6 +266,9 @@ test(
       s = await j('/api/login/verify', login);
       assert.equal(s.step, 'activation');
       assert.equal(s.library.episodes.length, 1);
+      await j('/api/show/name', { name: '  ' }, 400);
+      await j('/api/show/name', { name: 'My morning report' });
+      assert.equal((await j('/api/session')).library.show.name, 'My morning report');
       assert.deepEqual(s.library.show.sources, sources);
       await j('/api/login/verify', login, 400);
       for (let i = 0; i < 200; i++) {
@@ -283,8 +298,11 @@ test(
       await addEpisode.run('second', '2000-01-01', ep.id);
       await addEpisode.run('third', '2000-01-02', ep.id);
       for (const id of [ep.id, 'second', 'third']) {
-        await j('/api/progress', { id, seconds: 3600 });
-        await j('/api/progress', { id, seconds: 1 });
+        const { duration } = await db.prepare('SELECT duration FROM episodes WHERE id=?').get(id);
+        const seek = await j('/api/progress', { id, seconds: duration });
+        assert.equal(seek.finished, false);
+        for (let played = 0; played < duration * 0.9; played += 60)
+          await j('/api/progress', { id, seconds: duration, playedSeconds: Math.min(60, duration - played) });
       }
       assert.equal((await j('/api/session')).library.topics.canEdit, true);
       await j('/api/topics', { ...update, topics: [] }, 400);

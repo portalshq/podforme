@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import Stripe from 'stripe';
+import { annualPrice, monthlyPrice } from '../src/catalog.mjs';
 import { DeleteObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import {
   AudioFile, S3AudioStorage, createAudioProviderRegistryFromEnv, createGoogleCloudTokenProvider,
@@ -34,6 +35,12 @@ await check('Production origin', () => {
   requireConfig(env.APP_ORIGIN === origin && env.PODFORME_MOBILE_TEST !== '1', 'ExpectedPodForMeOrigin');
 });
 
+await check('Lifecycle email task configuration', () => {
+  requireConfig(env.LIFECYCLE_EMAILS === '1' && !env.VERCEL &&
+    env.PODFORME_MOBILE_TEST !== '1' && env.RESEND_API_KEY && env.RESEND_FROM &&
+    env.APP_ORIGIN?.startsWith('https://'), 'LifecycleTaskDisabled');
+});
+
 await check('Stripe live subscription', async () => {
   requireConfig(env.STRIPE_ACCOUNT_ID === accountId, 'ExpectedPodForMeLiveAccount');
   requireConfig(/^(rk|sk)_live_/.test(env.STRIPE_SECRET_KEY || ''), 'MissingLiveKey');
@@ -43,8 +50,13 @@ await check('Stripe live subscription', async () => {
   requireConfig(account.id === accountId && account.charges_enabled, 'AccountNotReady');
   const price = await stripe.prices.retrieve(env.STRIPE_ANNUAL_PRICE_ID);
   requireConfig(price.active && price.livemode && price.currency === 'usd' &&
-    price.unit_amount === 12000 &&
+    price.unit_amount === annualPrice &&
     price.recurring?.interval === 'year' && price.recurring.interval_count === 1, 'IncorrectAnnualPrice');
+  requireConfig(env.STRIPE_PRICE_ID, 'MissingMonthlyPrice');
+  const monthly = await stripe.prices.retrieve(env.STRIPE_PRICE_ID);
+  requireConfig(monthly.active && monthly.livemode && monthly.currency === 'usd' &&
+    monthly.unit_amount === monthlyPrice && monthly.product === price.product &&
+    monthly.recurring?.interval === 'month' && monthly.recurring.interval_count === 1, 'IncorrectMonthlyPrice');
 });
 
 await check('Stripe webhook', async () => {

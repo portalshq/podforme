@@ -9,6 +9,10 @@ const previews = await scalar(
 );
 const checkouts = await scalar('SELECT count(DISTINCT session_id) n FROM orders WHERE stripe_id IS NOT NULL');
 const paid = await scalar('SELECT count(DISTINCT session_id) n FROM orders WHERE paid_invoice IS NOT NULL');
+const revenue = await db.prepare(`SELECT
+  coalesce(sum(CASE WHEN name='custom.payment_succeeded' THEN json_extract(properties,'$.amount') ELSE 0 END),0) AS collected,
+  count(DISTINCT CASE WHEN name='custom.offer_viewed' THEN session_id END) AS viewers
+  FROM events`).get();
 const consent = await scalar('SELECT count(*) n FROM sessions WHERE consent=1');
 const events = await db
   .prepare(
@@ -33,7 +37,7 @@ const rate = (a, b) => (b ? ((100 * a) / b).toFixed(1) + '%' : 'n/a');
 console.log(
   JSON.stringify(
     {
-      note: 'Operational totals and consented behavioral events.',
+      note: 'Gross payments include renewals. Offer views cover consenting sessions only.',
       sessions,
       starts,
       previews,
@@ -44,6 +48,9 @@ console.log(
       checkout_per_preview: rate(checkouts, previews),
       paid_per_session: rate(paid, sessions),
       verified_paid: paid,
+      gross_subscription_revenue_cents: revenue.collected,
+      revenue_per_session_cents: sessions ? Math.round(revenue.collected / sessions) : null,
+      revenue_per_offer_viewer_cents: revenue.viewers ? Math.round(revenue.collected / revenue.viewers) : null,
       bySource,
       refund_reasons: refundReasons,
       generation_review_reasons: refundReasons.filter(({ generation_review }) => generation_review).map(({ reason_code }) => reason_code),

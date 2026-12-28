@@ -1,5 +1,5 @@
 [Unit]
-Description=PodForMe web server and episode scheduler
+Description=PodForMe app server and lifecycle tasks
 After=network-online.target
 Wants=network-online.target
 
@@ -12,7 +12,8 @@ Environment=APP_ORIGIN=https://podforme.com
 Environment=STRIPE_ACCOUNT_ID=acct_1Ur7DxGS13eAip5j
 Environment=STRIPE_PRICE_ID=price_1UrQq6GS13eAip5juB0epYWH
 Environment=STRIPE_ANNUAL_PRICE_ID=price_1UrP7dGS13eAip5jzQKgTE29
-Environment=LIFECYCLE_EMAILS=0
+Environment=NODE_ENV=production
+Environment=LIFECYCLE_EMAILS=1
 Environment=DATA_DIR=/var/lib/podforme
 Environment=TRUST_LOOPBACK_PROXY=1
 EnvironmentFile=/etc/podforme.env

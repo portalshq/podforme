@@ -14,7 +14,7 @@ test('delivery, engagement, scoped links and referral redemption', async t => {
     STRIPE_ANNUAL_PRICE_ID: 'price_year', TESTIMONIAL_DOMAIN: 'inbox.example.org', RESEND_WEBHOOK_SECRET: 'whsec_dGVzdA==',
   });
   const { db, session, activeOrder, media } = await import('../src/store.mjs');
-  const { day, captureDraft, episodeReady, deliverDue, listen, rateEpisode, stats, referral, redeemGift, getLink } =
+  const { day, captureDraft, episodeReady, deliverDue, listen, rateEpisode, stats, referral, redeemGift, getLink, sendPreviewBackup } =
     await import('../src/lifecycle.mjs');
   const { handleLink } = await import('../src/listen-links.mjs');
   const { receiveTestimonial } = await import('../src/testimonials.mjs');
@@ -56,15 +56,15 @@ test('delivery, engagement, scoped links and referral redemption', async t => {
   await captureDraft(s, true);
   await captureDraft(await addSession('quiet', 'quiet@example.org'), false);
   assert.equal((await db.prepare('SELECT count(*) AS n FROM mail_queue').get()).n, 3);
-  time += 29 * 60_000;
+  time += 59 * 60_000;
   await deliverDue();
   assert.equal(emails.length, 0);
   time += 60_000;
   await deliverDue();
-  assert.equal(emails[0].subject, 'Your draft outline for History is saved');
+  assert.equal(emails[0].subject, 'Your History Episode 1 is saved');
   assert.equal(emails[0].html, undefined);
   render('owner-preview');
-  time += day - 30 * 60_000;
+  time += day - 60 * 60_000;
   await deliverDue();
   assert.match(emails[1].text, /How did cities learn to keep time/);
   assert.equal(emails[1].text.match(/•/g).length, 3);
@@ -91,6 +91,12 @@ test('delivery, engagement, scoped links and referral redemption', async t => {
     await handleLink({ method, headers: {} }, response, path, (key, value) => key + '=' + value);
     return response;
   };
+  await sendPreviewBackup(s, 'owner-preview');
+  const backup = emails.pop();
+  assert.deepEqual(backup.to, [profile.email]);
+  const backupPath = new URL(backup.text.split('\n').at(-1)).pathname;
+  assert.match((await visit(backupPath)).body, /Your free preview/);
+  assert.equal((await visit(backupPath, 'POST')).status, 404);
   assert.equal((await visit(urls[0])).status, 200);
   assert.equal((await visit(urls[0], 'POST')).headers.Location, '/today?episode=first');
   assert.equal((await visit(urls[0], 'POST')).status, 404);
@@ -129,32 +135,51 @@ test('delivery, engagement, scoped links and referral redemption', async t => {
   assert.equal(await receiveTestimonial(event, headers), 200);
   assert.equal(await receiveTestimonial(event, headers), 200);
   assert.equal((await db.prepare('SELECT count(*) n FROM testimonials WHERE approved=0').get()).n, 1);
+  const { handleWall } = await import('../src/public-share.mjs');
+  const wall = async path => {
+    const res = { setHeader() {}, writeHead(status) { this.status = status; }, end(body) { this.body = body; } };
+    await handleWall({ method: 'GET', headers: {} }, res, path);
+    return res;
+  };
+  assert.match((await wall('/wall')).body, /No public notes/);
+  const token = 'a'.repeat(64);
+  await db.prepare('INSERT INTO testimonial_publications VALUES(?,?,?)').run(s.id, token, time);
+  assert.match((await wall('/wall')).body, new RegExp(token));
+  assert.equal((await wall('/wall/' + token)).status, 200);
+  await db.prepare('DELETE FROM testimonial_publications WHERE owner=?').run(s.id);
+  assert.equal((await wall('/wall/' + token)).status, 404);
   mock.mock.restore();
-  await rateEpisode(s, second, 'less');
-  time += 9 * day;
+  time += 2 * day;
   await deliverDue();
-  assert.equal(emails[5].attachments[0].filename, 'learning-stack.png');
-  assert.ok(Math.abs(await duration('card.mp4', emails[5].attachments[1].content) - 20) < 0.1);
-  const share = emails[5].text.match(/\/listen\/[a-f0-9]{64}/)[0];
+  assert.match(emails[5].text, /Share clip/);
+  const shareLink = emails[5].text.match(/\/listen\/[a-f0-9]{64}/)[0];
+  assert.equal((await visit(shareLink, 'POST')).headers.Location, '/today?share=1&episode=second');
+
+  time += 7 * day;
+  render(second.id);
+  await deliverDue();
+  assert.equal(emails[6].attachments[0].filename, 'learning-stack.png');
+  assert.ok(Math.abs(await duration('card.mp4', emails[6].attachments[1].content) - 20) < 0.1);
+  const share = emails[6].text.match(/\/listen\/[a-f0-9]{64}/)[0];
   const code = (await db.prepare('SELECT code FROM learning_cards').get()).code;
   assert.equal((await visit('/stack/' + code)).status, 404);
   await visit(share, 'POST');
   assert.equal((await visit('/stack/' + code)).status, 200);
   time += 7 * day;
   await deliverDue();
-  assert.match(emails[6].text, /annual billing/);
+  assert.match(emails[7].text, /annual billing/);
   const gift = await referral(s.id);
-  assert.match(emails[6].text, new RegExp(gift.code));
+  assert.match(emails[7].text, /Share clip/);
   const guest = await addSession('guest', 'guest@example.org', gift.code);
   await redeemGift(guest);
   assert.equal((await activeOrder(guest.id)).expires, time + 14 * day);
   await assert.rejects(async () => await redeemGift(await addSession('other', 'other@example.org', gift.code)));
   time += 14 * day;
   assert.equal(await activeOrder(guest.id), null);
-  assert.equal(emails.length, 7);
+  assert.equal(emails.length, 8);
   const forgotten = await addSession('forgotten', 'forgotten@example.org');
   await captureDraft(forgotten, true);
-  time += 30 * 60_000;
+  time += 60 * 60_000;
   await deliverDue();
   const stop = emails.at(-1).text.match(/Stop follow-ups\nhttps:\/\/example.org(\/listen\/[a-f0-9]{64})/)[1];
   await visit(stop);
@@ -163,5 +188,15 @@ test('delivery, engagement, scoped links and referral redemption', async t => {
   time += 3 * day;
   await deliverDue();
   await deliverDue();
-  assert.equal(emails.length, 8);
+  assert.equal(emails.length, 9);
+  const opted = await addSession('opted', 'opted@example.org');
+  await captureDraft(opted, false);
+  assert.equal((await db.prepare('SELECT count(*) AS n FROM mail_queue WHERE session_id=?').get(opted.id)).n, 0);
+  await captureDraft(opted, true);
+  assert.equal((await db.prepare("SELECT count(*) AS n FROM mail_queue WHERE session_id=? AND status='pending'").get(opted.id)).n, 3);
+  await captureDraft(opted, false);
+  assert.equal((await db.prepare("SELECT count(*) AS n FROM mail_queue WHERE session_id=? AND status='skipped'").get(opted.id)).n, 3);
+  await captureDraft(opted, true);
+  assert.equal((await db.prepare("SELECT count(*) AS n FROM mail_queue WHERE session_id=? AND status='pending'").get(opted.id)).n, 3);
+
 });

@@ -15,8 +15,13 @@ async function findAccount(email) {
       "SELECT session_id FROM orders WHERE email=? AND status='active' AND expires>? ORDER BY created DESC LIMIT 1",
     )
     .get(email, Date.now());
-  return order?.session_id || (await db.prepare('SELECT recipient FROM referrals WHERE email=? AND claimed+1209600000>?')
-    .get(email, Date.now()))?.recipient;
+  const founder = await db.prepare(`SELECT o.session_id FROM orders o JOIN founding_advocates f ON f.owner=o.session_id
+    WHERE o.email=? AND o.subscription IS NOT NULL ORDER BY o.created DESC LIMIT 1`).get(email);
+  return order?.session_id || founder?.session_id || (await db.prepare(`SELECT recipient FROM (
+    SELECT recipient,email FROM referral_claims UNION ALL
+    SELECT recipient,email FROM gift_passes WHERE status='redeemed'
+  ) c WHERE email=? AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.session_id=c.recipient AND o.subscription IS NOT NULL)`)
+    .get(email))?.recipient;
 }
 
 export async function requestCode(value, sessionId) {
@@ -85,12 +90,18 @@ export async function authenticate(value, code) {
   return valid;
 }
 
-export async function authenticated(token, includeCanceled = false) {
+export async function authenticated(token, includeCanceled = false, allowReturning = false) {
   if (!token) return;
   const login = await db
     .prepare('SELECT session_id FROM logins WHERE token_hash=? AND expires>?')
     .get(hash(token), Date.now());
   if (!login) return;
+  if (allowReturning && await db.prepare(`SELECT 1 FROM founding_advocates f JOIN orders o ON o.session_id=f.owner
+    WHERE f.owner=? AND o.subscription IS NOT NULL`).get(login.session_id))
+    return await session(login.session_id);
+  if (allowReturning && await db.prepare(`SELECT 1 FROM (SELECT recipient FROM referral_claims UNION ALL SELECT recipient FROM gift_passes WHERE status='redeemed') c WHERE recipient=?
+    AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.session_id=c.recipient AND o.subscription IS NOT NULL)`).get(login.session_id))
+    return await session(login.session_id);
   if (includeCanceled ? (await orderFor(login.session_id))?.subscription : await activeOrder(login.session_id))
     return await session(login.session_id);
 }
