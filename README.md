@@ -8,6 +8,8 @@ Use Node.js 24, FFmpeg with the MP3 encoder, and FFprobe. Run `npm ci`, `npm run
 
 For local development, run `npm run dev`. It starts the Node server with Vite middleware on the same port, serving `public/` and shared `src/` modules with hot module replacement alongside `/api/*`; changes to other `src/` files restart the Node process. `npm run build` creates the Vite client build in `dist/`.
 
+Editor debugging profiles live in `.vscode/launch.json`. Use **Debug server** for the standalone Node server, **Debug server with Vite middleware** for the integrated server launcher, or **Debug npm run dev** when breakpoints must run in the same process as the Vite plugin. **Attach to Node server** connects to a server started with `--inspect=127.0.0.1:9229`.
+
 ## Database storage
 
 Local development defaults to SQLite at `DATA_DIR/podforme.sqlite` with `DATA_DIR` defaulting to `data/`.
