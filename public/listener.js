@@ -1,6 +1,26 @@
 import { esc, showCard, episodeList, player, sourceList } from './episodes.js';
 import { TOPICS } from '/editorial.mjs';
 
+const actionIcons = {
+  more: '<path d="M7 10v11H3V10h4Zm0 0 5-7c.8-1 2.5-.3 2.3 1l-.8 5H19a2 2 0 0 1 2 2.4l-1.5 7A2 2 0 0 1 17.5 21H7"/>',
+  less: '<path d="M7 14V3H3v11h4Zm0 0 5 7c.8 1 2.5.3 2.3-1l-.8-5H19a2 2 0 0 0 2-2.4l-1.5-7A2 2 0 0 0 17.5 3H7"/>',
+  save: '<path d="M6 3h12v18l-6-4-6 4z"/>',
+  share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 10.5 6.8-4M8.6 13.5l6.8 4"/>',
+};
+
+function actionIcon(name) {
+  return `<svg class="action-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${actionIcons[name]}</svg>`;
+}
+
+function sessionAction({ icon, label, action, value, pressed, accessibleLabel }) {
+  return `<button class="button secondary small"${pressed === undefined ? '' : ` aria-pressed="${pressed}"`}${accessibleLabel ? ` aria-label="${esc(accessibleLabel)}"` : ''} data-act="${esc(action)}" data-value="${esc(value)}">${actionIcon(icon)}<span>${esc(label)}</span></button>`;
+}
+
+export function topicEditLabel(topics) {
+  return topics.canEdit ? `${esc(topicLabels(topics.ids))(edit)}`
+    : `Complete ${topics.required} sessions to unlock topic editing (${Math.min(topics.completed, topics.required)}/${topics.required} completed)`;
+}
+
 export function topicLabels(ids) {
   return ids.map(id => TOPICS.find(topic => topic.id === id).label).join(' · ');
 }
@@ -34,17 +54,14 @@ export function listener(library, selected) {
     <div class="library-layout">
       <div>
         ${showCard({ ...show, episodes }, 'My sessions', current?.id)}
-        <details class="delivery-accordion rename-show">
-          <summary class="body">Rename plan</summary>
-          <form id="rename-show" class="field">
-            <label class="body" for="show-name">Plan title</label>
-            <input class="body" id="show-name" name="title" required maxlength="60" value="${esc(show.name)}">
-            <button type="submit" class="body button">Save title</button>
-            <p class="body meta" role="status"></p>
-          </form>
-        </details>
         ${saved.length ? episodeList({ cover: show.cover, episodes: saved }, 'Saved sessions', current?.id) : ''}
-        ${upcoming.length ? episodeList({ cover: show.cover, episodes: upcoming }, 'Up next in your syllabus') : ''}
+        <h2 class="heading"></h2>
+        <div class="topic-bar">
+          ${subscription.gift ? '<button class="body link-button" data-act="gift-subscribe">Extend your coaching</button>' : ''}
+        </div>
+        ${upcoming.length ? episodeList({ cover: show.cover, episodes: upcoming }, 
+          `${subscription.gift ? 'Gift ends' : subscription.cancelAt ? 'Your subscription ends' : 'Next session'} ${esc(subscription.cancelAt || nextDelivery)}`
+        ) : ''}
       </div>
       <aside>
         <div class="primary-card listening">
@@ -52,17 +69,25 @@ export function listener(library, selected) {
             current
               ? `${player(current, true)}
             <p class="body">${esc(current.description)}</p>
-            <p class="body meta feedback-hint">Rate this session to calibrate tomorrow’s syllabus:</p>
+            <p class="body meta feedback-hint">Rate this session to improve your coach.</p>
             <div class="feedback" role="group" aria-label="Session feedback">
-              ${['Useful', 'Skip', 'Save']
-                .map((text, i) => {
-                  const value = ['more', 'less', 'save'][i];
+              ${[
+                { text: 'Useful', value: 'more' },
+                { text: 'Less like this', value: 'less' },
+                // { text: 'Save', value: 'save' },
+              ].map(({ text, value }) => {
                   const active = value === 'save' ? current.saved : current.feedback === value;
-                  return `<button class="body button secondary small" aria-pressed="${!!active}" data-act="feedback" data-value="${value}">${value === 'save' && active ? 'Saved' : text}</button>`;
-                })
-                .join('')}
+                  return sessionAction({
+                    icon: value, label: value === 'save' && active ? 'Saved' : text,
+                    action: 'feedback', value, pressed: !!active,
+                  });
+                }).join('')}
+              ${sessionAction({
+                icon: 'share', label: 'Share', action: 'share-episode',
+                value: current.id, accessibleLabel: 'Share public 1-minute clip',
+              })}
             </div>
-            <button class="body link-button" data-act="share-episode" data-value="${esc(current.id)}">Share a 1-minute clip</button>`
+            <p class="body meta clip-status" role="status"></p>`
               : `<h2 class="heading">Session 1 preview</h2>
               ${player({ ...show.episodes[0], id: 'personal-preview', preview: true, audio: show.audio, actionPrompt: show.actionPrompt, sources: show.sources })}`
           }
@@ -91,17 +116,23 @@ export function listener(library, selected) {
           <label class="body"><input type="checkbox" data-publication ${library.testimonial.published ? 'checked' : ''}> I consent to public playback of my recording</label>
           <p class="body"><a href="/wall" target="_blank" rel="noopener">View member wall</a></p></section>` : ''}
         ${library.topics ? `<section class="routine-card">
-          <h2 class="heading">Your focus areas</h2>
-          <p class="body library-topics">${esc(topicLabels(library.topics.ids))}</p>
-          <button class="body link-button" data-act="edit-topics" ${library.topics.canEdit ? '' : 'hidden'}>Edit focus areas</button>
+          <details class="delivery-accordion rename-show">
+            <summary class="body">Rename coach</summary>
+            <form id="rename-show" class="field">
+              <label class="body" for="show-name">Title</label>
+              <input class="body" id="show-name" name="title" required maxlength="60" value="${esc(show.name)}">
+              <button type="submit" class="body button">Save title</button>
+              <p class="body meta" role="status"></p>
+            </form>
+          </details>
+          <button class="body link-button" data-act="edit-topics" ${library.topics.canEdit ? '' : 'disabled'}>${esc(topicEditLabel(library.topics))}</button>
           <p class="body topic-status" role="status"></p>
         </section>` : ''}
         <section class="routine-card">
-          <h2 class="heading">${subscription.gift ? 'Gift ends' : subscription.cancelAt ? 'Subscription ends' : 'Next session'}</h2>
-          <p class="body">${esc(subscription.cancelAt || nextDelivery)}</p>
+          <h2 class="heading">${subscription.gift ? 'Gift ends' : subscription.cancelAt ? 'Subscription ends' : ''}</h2>
+          <p class="body">${esc(subscription.cancelAt)}</p>
           <div class="subscription-actions">
-            ${subscription.gift ? '<button class="body link-button" data-act="gift-subscribe">Subscribe at the standard rate</button>' : ''}
-            ${!subscription.gift && !subscription.cancelAt ? '<button class="body link-button" data-act="cancel-subscription">Cancel subscription</button>' : ''}
+            ${subscription.gift ? '<button class="body link-button" data-act="gift-subscribe">Extend your coaching</button>' : ''}
             <button class="body link-button" data-act="privacy">Privacy and data</button>
           </div>
         </section>

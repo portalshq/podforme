@@ -48,9 +48,9 @@ export const GOAL_ALIASES = {
   models: 'decide',
   commute: 'commute',
   practice: 'commute',
-  inspire: 'commute',
-  entertain: 'commute',
-  stories: 'commute',
+  inspire: 'inspire',
+  entertain: 'inspire',
+  stories: 'inspire',
 };
 
 export function resolveGoalParam(value) {
@@ -157,12 +157,13 @@ export function fallbackTasteConcepts(topicIds, revision) {
 }
 
 export const GOALS = [
-  { id: 'ahead', label: 'Get a daily edge in your field', desc: 'Spot shifts early and turn noise into useable knowledge' },
-  { id: 'learn', label: 'Master a new skill in 10 minutes a day', desc: 'Build through daily practice' },
-  { id: 'decide', label: 'Sharpen your decision-making', desc: 'Stress-test hard choices with proven frameworks' },
-  { id: 'career', label: 'Accelerate your career growth', desc: 'Develop leadership and negotiation skills' },
-  { id: 'habits', label: 'Build habits that stick', desc: 'Turn daily intention into repeatable results' },
+  { id: 'ahead', label: 'Get a daily edge in your field', short: 'Get a daily edge in your field', desc: 'Spot shifts early and turn noise into useable knowledge' },
+  { id: 'learn', label: 'Master a new skill in 10 minutes a day', short: 'Master a new skill', desc: 'Build through daily practice' },
+  { id: 'decide', label: 'Sharpen your decision-making', short: 'Sharpen your decision-making', desc: 'Stress-test hard choices with proven frameworks' },
+  { id: 'career', label: 'Accelerate your career growth', short: 'Accelerate your career growth', desc: 'Develop leadership and negotiation skills' },
+  { id: 'habits', label: 'Build habits that stick', short: 'Build habits that stick', desc: 'Turn daily intention into repeatable results' },
   // { id: 'commute', label: 'Turn downtime into deliberate practice', desc: 'Convert walks and drives into structured skill reps' },
+  { id: 'inspire', label: 'Be entertained and inspired', short: 'Be inspired', desc: 'Find surprising stories' }
 ];
 
 export const FRUSTRATIONS = [
@@ -212,7 +213,7 @@ export const DEFAULT_PROFILE = {
 
 const topicIds = new Set(TOPICS.map(t => t.id));
 export const INITIAL_TOPIC_LIMIT = 3;
-export const LIBRARY_TOPIC_LIMIT = 8;
+export const LIBRARY_TOPIC_LIMIT = INITIAL_TOPIC_LIMIT;
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PHONE_PATTERN = /^[+\d][\d\s().-]{6,24}$/;

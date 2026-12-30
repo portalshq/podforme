@@ -31,7 +31,7 @@ function episodeCard(content, path) {
     <p>${escape(description)}<br>${escape(actionPrompt || '')}</p>
     ${links ? '<ul>' + links + '</ul>' : ''}
     <p>${standardRate} · Ad-free · Private RSS</p>
-    <a href="/start?utm_source=episode_clip">Build your own daily show</a>`;
+    <a href="/start?utm_source=episode_clip">Build your own audio coach</a>`;
 }
 
 export async function handlePublicShare(req, res, path) {

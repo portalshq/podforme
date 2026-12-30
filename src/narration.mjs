@@ -10,6 +10,7 @@ import { AudioFile, FFmpegAudioMixer, GoogleCloudAudioProvider, createAudioProvi
 import { googleCloudTokenProvider } from './google-cloud.mjs';
 import { saveRecording, durableAudio } from './audio-storage.mjs';
 import { serviceFetch } from './service-response.mjs';
+import { narrationInstructions } from './instructions.mjs';
 
 const run = promisify(execFile);
 function speechProvider() {
@@ -56,7 +57,7 @@ function speak(key, script, voice = 'marin') {
             type: 'realtime',
             output_modalities: ['audio'],
             instructions:
-              'Read the supplied script aloud exactly, once, as a crisp, attentive personal audio coach. Use natural pauses, thoughtful emphasis, and a confident conversational pace. Speak only the script, with no additions or responses.',
+              narrationInstructions,
             audio: {
               input: { turn_detection: null },
               output: { format: { type: 'audio/pcm', rate: 24000 }, voice },

@@ -1,3 +1,4 @@
+import { SESSION_COMPLETION_RATIO, TOPIC_EDIT_SESSIONS } from './listening-policy.mjs';
 import { shareStats } from './advocacy.mjs';
 import { resolvePublicSources } from './source-urls.mjs';
 import { episodeReady, day, sendPreviewBackup, drainMail } from './lifecycle.mjs';
@@ -20,6 +21,7 @@ import {
 } from './store.mjs';
 import { LIBRARY_TOPIC_LIMIT, TOPICS, normalizeTimeZone, validateProfile, validateTopics } from './editorial.mjs';
 import { enhancePrompt, researchProgram, writeProgram } from './program.mjs';
+import { foundingFormatInstructions } from './instructions.mjs';
 import { narrate } from './narration.mjs';
 import { removeRecording } from './audio-storage.mjs';
 import { logGenerationFailure } from './service-response.mjs';
@@ -78,16 +80,21 @@ export async function enqueueEpisode(s) {
   await setDue.run(s.id, Math.min(next.epochMilliseconds, order.expires));
 }
 
-async function showTopics(s) {
+export async function showTopics(s) {
   const saved = await db.prepare('SELECT * FROM show_topics WHERE session_id=?').get(s.id);
   const completed = (await db.prepare(
-    `SELECT count(*) AS total FROM episodes WHERE session_id=? AND status='ready'
-     AND (position >= duration * 0.9 OR id IN (SELECT episode_id FROM episode_completions))`,
+    `SELECT count(*) AS total FROM episodes e
+     LEFT JOIN listening l ON l.episode_id=e.id
+     WHERE e.session_id=? AND e.status='ready' AND e.duration>0
+     AND (l.seconds >= e.duration * ${SESSION_COMPLETION_RATIO}
+       OR e.id IN (SELECT episode_id FROM episode_completions))`,
   ).get(s.id)).total;
   return {
-    ids: saved ? JSON.parse(saved.topics) : JSON.parse(s.profile).topics,
+    ids: (saved ? JSON.parse(saved.topics) : JSON.parse(s.profile).topics).slice(0, LIBRARY_TOPIC_LIMIT),
+    completed,
+    required: TOPIC_EDIT_SESSIONS,
     version: saved?.version ?? 0,
-    canEdit: completed >= 3,
+    canEdit: completed >= TOPIC_EDIT_SESSIONS,
   };
 }
 
@@ -134,7 +141,7 @@ export async function libraryFor(s, order) {
       adaptationReason: adaptation
         ? (adaptation.value === 'more'
           ? `Built deeper after you marked “${adaptation.title}” Useful.`
-          : `Shifted to a fresh angle after you skipped “${adaptation.title}”.`)
+          : `Shifted to a fresh angle after you chose Less like this for “${adaptation.title}”.`)
         : null,
       sources: row.status === 'failed' ? [] : await resolvePublicSources(content),
       topics: content.topics || (topics.version ? labels(topics.ids) : show.episodes[0].topics),
@@ -178,6 +185,7 @@ async function contextFor(s, job, profile) {
   const preview = JSON.parse((await currentPreview(s)).content);
   const saved = await db.prepare('SELECT * FROM show_topics WHERE session_id=? AND after_day<?').get(s.id, job.day);
   if (saved) profile.topics = JSON.parse(saved.topics);
+  profile.topics = profile.topics.slice(0, LIBRARY_TOPIC_LIMIT);
   const previous = (await db
     .prepare(
       "SELECT day,content,feedback,saved FROM episodes WHERE session_id=? AND day<? AND status='ready' ORDER BY day DESC LIMIT 30",
@@ -202,7 +210,7 @@ async function contextFor(s, job, profile) {
       ? [last.description, last.actionPrompt] : null,
     foundingFormat: perks?.format ? {
       name: perks.formatName,
-      instructions: process.env.FOUNDING_PORTALS_FORMAT_INSTRUCTIONS || 'Use a concrete observation, an opposing interpretation and a practical experiment.',
+      instructions: process.env.FOUNDING_PORTALS_FORMAT_INSTRUCTIONS || foundingFormatInstructions,
     } : null,
     foundingVoice: !!perks?.voice && !!process.env.FOUNDING_VOICE_ID,
     show: saved ? { name: preview.name, cover: preview.cover } : publicShow(preview),
@@ -229,7 +237,7 @@ async function runJob(table, job) {
     const saved = JSON.parse(s.profile);
     // Earlier shows saved only format IDs. Keep those preferences usable for existing subscribers.
     const guide = saved.conceptGuide ?? (saved.concepts ?? []).map(id => ({ id, format: id }));
-    const profile = validateProfile(saved, true, LIBRARY_TOPIC_LIMIT, guide);
+    const profile = validateProfile(saved, true, Math.max(LIBRARY_TOPIC_LIMIT, saved.topics?.length ?? 0), guide);
     const context = preview ? null : JSON.parse(job.content).context || await contextFor(s, job, profile);
     if (context?.weekend) profile.duration = 25;
     let content = JSON.parse(job.content);

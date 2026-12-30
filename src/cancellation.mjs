@@ -1,3 +1,4 @@
+import { SESSION_COMPLETION_RATIO } from './listening-policy.mjs';
 export const CANCELLATION_REASONS = [
   { code: 'not_listening_enough', label: 'Not listening enough' },
   { code: 'too_generic_or_shallow', label: 'Too generic or shallow' },
@@ -34,7 +35,7 @@ export async function saveCancellationReason({
 }) {
   const validReason = validReasonCode(reasonCode);
   const engagement = await db.prepare(
-    `SELECT count(CASE WHEN e.position>=e.duration*0.9 OR c.episode_id IS NOT NULL THEN 1 END) AS completed,
+    `SELECT count(CASE WHEN e.position>=e.duration*${SESSION_COMPLETION_RATIO} OR c.episode_id IS NOT NULL THEN 1 END) AS completed,
       count(CASE WHEN e.feedback='more' THEN 1 END) AS useful,
       count(CASE WHEN e.feedback='less' THEN 1 END) AS skips
      FROM episodes e LEFT JOIN episode_completions c ON c.episode_id=e.id

@@ -9,10 +9,12 @@ import { randomUUID, randomInt } from 'node:crypto';
 import { db, hash, record, session, transaction, orderFor, activeOrder } from './store.mjs';
 import { enqueueEpisode, processQueue, generationAvailable } from './jobs.mjs';
 import { checkoutReadiness } from './checkout-readiness.mjs';
+import { checkoutPresentation, checkoutReturnOrigin, checkoutSessionResult } from './checkout-presentation.mjs';
 
 const {
   STRIPE_ACCOUNT_ID,
   STRIPE_SECRET_KEY,
+  STRIPE_PUBLISHABLE_KEY,
   STRIPE_PRICE_ID,
   STRIPE_ANNUAL_PRICE_ID,
   STRIPE_WEBHOOK_SECRET,
@@ -25,6 +27,13 @@ const stripe = STRIPE_SECRET_KEY
   : null;
 const origin = APP_ORIGIN ? new URL(APP_ORIGIN).origin : '';
 const live = STRIPE_SECRET_KEY?.includes('_live_');
+const publishableKey = checkoutPresentation(STRIPE_SECRET_KEY, STRIPE_PUBLISHABLE_KEY);
+
+function checkoutResult(checkout) {
+  const result = checkoutSessionResult(checkout, publishableKey);
+  if (!result) throw unavailable();
+  return result;
+}
 
 const readiness = checkoutReadiness(process.env, generationAvailable);
 // Existing monthly subscribers must retain access to billing management.
@@ -108,7 +117,9 @@ export async function offerFor(id) {
     monthly_cents: lock.monthly_amount, monthly_available: !!lock.monthly_price };
 }
 
-async function checkout(s, billing = 'annual', reactivate = false, giftConversion = false) {
+async function checkout(s, billing = 'annual', reactivate = false, giftConversion = false, requestHost, hosted = false) {
+  const returnOrigin = checkoutReturnOrigin(origin, requestHost, live);
+  const useElements = !!publishableKey && !hosted;
   if (!offer.available || ((await activeOrder(s.id))?.price_id === 'gift' && !giftConversion)) throw unavailable();
   if (!['annual', 'monthly'].includes(billing)) throw unavailable();
   const lock = await lockedPrices(s.id);
@@ -125,7 +136,8 @@ async function checkout(s, billing = 'annual', reactivate = false, giftConversio
   if (prior?.stripe_id && ['open', 'processing'].includes(prior.status)) {
     const existing = await stripe.checkout.sessions.retrieve(prior.stripe_id);
     if (existing.status === 'open') {
-      if (prior.price_id === selectedPrice) return { url: existing.url };
+      if (prior.price_id === selectedPrice && (existing.ui_mode === 'elements' ? useElements : true))
+        return checkoutResult(existing);
       // A buyer returning from Checkout may switch plans. Expire the old payment URL first.
       await stripe.checkout.sessions.expire(prior.stripe_id);
       await db.prepare("UPDATE orders SET status='expired' WHERE id=? AND status='open'").run(prior.id);
@@ -172,8 +184,13 @@ async function checkout(s, billing = 'annual', reactivate = false, giftConversio
           .padEnd(8, 'a')
           .slice(0, 8),
       adaptive_pricing: { enabled: false },
-      success_url: origin + '/checkout/return?session_id={CHECKOUT_SESSION_ID}',
-      cancel_url: origin + '/offer',
+      ...(useElements ? {
+        ui_mode: 'elements',
+        return_url: returnOrigin + '/checkout/return?session_id={CHECKOUT_SESSION_ID}',
+      } : {
+        success_url: returnOrigin + '/checkout/return?session_id={CHECKOUT_SESSION_ID}',
+        cancel_url: returnOrigin + '/offer',
+      }),
     },
     { idempotencyKey: 'podforme-checkout-' + attempt.id },
   );
@@ -181,12 +198,12 @@ async function checkout(s, billing = 'annual', reactivate = false, giftConversio
     created.id,
     attempt.id,
   );
-  return { url: created.url };
+  return checkoutResult(created);
 }
 
-export async function beginCheckout(s, billing, reactivate = false, giftConversion = false) {
+export async function beginCheckout(s, billing, reactivate = false, giftConversion = false, requestHost, hosted = false) {
   try {
-    return await checkout(s, billing, reactivate, giftConversion);
+    return await checkout(s, billing, reactivate, giftConversion, requestHost, hosted);
   } catch (error) {
     throw error.status ? error : unavailable();
   }

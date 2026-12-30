@@ -1,3 +1,4 @@
+import { SESSION_COMPLETION_RATIO } from './listening-policy.mjs';
 import { smsEnabled, sendRecoveryText } from './recovery-sms.mjs';
 import { join } from 'node:path';
 import { enhancePrompt, researchProgram, writeProgram } from './program.mjs';
@@ -73,7 +74,7 @@ export async function captureDraft(s, optedIn) {
 export async function scheduleRecoveryTexts(s, phone) {
   const delivery = await getDelivery.get(s.id);
   if (!enabled || !smsEnabled || !delivery || delivery.delivered_at || await activeOrder(s.id))
-    throw Error('This show is no longer eligible for reminders.');
+    throw Error('This coach is no longer eligible for reminders.');
   const now = Date.now();
   await db.prepare('INSERT OR REPLACE INTO recovery_sms VALUES(?,?,?)').run(s.id, phone, now);
   for (const [kind, delay] of recoverySchedule) {
@@ -146,7 +147,7 @@ export async function rateEpisode(s, episode, value) {
 }
 
 export async function stats(id) {
-  return await db.prepare(`SELECT count(CASE WHEN l.seconds >= e.duration * 0.9 THEN 1 END) AS finished,
+  return await db.prepare(`SELECT count(CASE WHEN l.seconds >= e.duration * ${SESSION_COMPLETION_RATIO} THEN 1 END) AS finished,
     count(CASE WHEN e.feedback='more' THEN 1 END) AS useful,
     count(CASE WHEN l.seconds>0 THEN 1 END) AS played, coalesce(sum(l.seconds),0) AS seconds
     FROM episodes e LEFT JOIN listening l ON l.episode_id=e.id WHERE e.session_id=? AND e.status='ready'`).get(id);
@@ -314,7 +315,7 @@ async function draftTeaser(s, preview) {
   if (preview?.status === 'ready' && preview.duration >= 30) return preview;
   const saved = JSON.parse(s.profile);
   const guide = saved.conceptGuide ?? (saved.concepts ?? []).map(id => ({ id, format: id }));
-  const profile = validateProfile(saved, true, LIBRARY_TOPIC_LIMIT, guide);
+  const profile = validateProfile(saved, true, Math.max(LIBRARY_TOPIC_LIMIT, saved.topics?.length ?? 0), guide);
   await db.prepare('INSERT OR IGNORE INTO draft_teasers(session_id,id) VALUES(?,?)').run(s.id, randomUUID());
   const draft = await db.prepare('SELECT * FROM draft_teasers WHERE session_id=?').get(s.id);
   if (draft.duration >= 30) return draft;
@@ -390,7 +391,7 @@ async function compose(job, s, delivery) {
       subject = 'Your first coaching session is ready';
       lines.push('Welcome to ' + show.name + '. Session 1 is “' + title + '”.');
       if (episodeContent?.actionPrompt) lines.push('Apply today: ' + episodeContent.actionPrompt);
-      actions.push(['Play Session 1', await link('play', episode.id, 2 * day)], ['👍 Useful', await link('more')], ['👎 Skip', await link('less')]);
+      actions.push(['Play Session 1', await link('play', episode.id, 2 * day)], ['👍 Useful', await link('more')], ['👎 Less like this', await link('less')]);
       lines.push('Your private feed works in Apple Podcasts (Library → Add a Show by URL) and Overcast (+ → Add URL). Keep it private.',
         await link('feed', null, 366 * day), 'For Spotify, open the web player instead. Spotify requires a connected subscription for private shows.');
       break;
@@ -403,7 +404,7 @@ async function compose(job, s, delivery) {
     case 'adaptation': {
       const change = JSON.parse((await db.prepare('SELECT acted_on FROM listening WHERE episode_id=?').get(episode.id)).acted_on);
       subject = 'How your feedback shaped ' + show.name;
-      lines.push('You marked “' + change.title + '” as ' + (change.value === 'more' ? 'Useful' : 'Skip') +
+      lines.push('You marked “' + change.title + '” as ' + (change.value === 'more' ? 'Useful' : 'Less like this') +
         '. We adjusted your syllabus to ' + change.direction + ' in “' + title + '”.');
       actions.push(['Hear how your syllabus adapted', await link('play')]);
       break;

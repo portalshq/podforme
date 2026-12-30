@@ -1,3 +1,9 @@
+import { TOPICS } from '/editorial.mjs';
+
+function topicLabels(ids) {
+  return ids.map(id => TOPICS.find(topic => topic.id === id).label).join(' · ');
+}
+
 export const esc = (value) =>
   String(value ?? '').replace(
     /[&<>"']/g,
@@ -613,6 +619,7 @@ export function player(episode, listening = false) {
 
 export function offerPreview(cover, episode) {
   return `<section class="offer-preview" aria-label="Your audio preview">
+  ${esc(topic)} 
     <div class="preview-info">
       ${episodeArt(episode.episodeCover ?? cover, 1)}
       <div>

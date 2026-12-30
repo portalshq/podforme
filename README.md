@@ -67,6 +67,7 @@ From the Node host, run `node --env-file=/etc/podforme.env deploy/check-producti
 | `STRIPE_ACCOUNT_ID` | Exact account ID for the selected mode |
 | `STRIPE_ANNUAL_PRICE_ID` | Recurring $120 USD annual price from that account |
 | `STRIPE_SECRET_KEY` | Restricted server key for the selected account and mode |
+| `STRIPE_PUBLISHABLE_KEY` | Publishable key for the same Stripe account and mode. Enables the embedded payment form and express wallets. |
 | `STRIPE_WEBHOOK_SECRET` | Signing secret for the webhook endpoint |
 | `RESEND_API_KEY` and `RESEND_FROM` | Transactional sign-in codes and verified sender |
 | `APP_ORIGIN` | HTTPS origin for checkout return URLs and secure cookies |
@@ -86,6 +87,8 @@ The private mobile test launcher in `test/mobile.mjs` uses a separate data direc
 The local configuration selects the [PodForMe sandbox product](https://dashboard.stripe.com/acct_1Ur4XFA7KAcWSOUt/test/products/prod_VsrLY3QMzv5VpB) with a legacy monthly price. Create a $120 annual sandbox price before testing checkout. Store the restricted API key and webhook signing secret in the deployment's secret store. For live billing, [activate the PodForMe account](https://dashboard.stripe.com/acct_1Ur7DxGS13eAip5j/account/onboarding), create the live price and set the live account, price, key and signing secret together. Configure the Stripe customer portal for payment updates and cancellation. Verify tax registrations before enabling Stripe Tax.
 
 For local testing, use Stripe CLI webhook forwarding to `http://127.0.0.1:5173/api/webhooks/stripe`. A production webhook requires a public HTTPS endpoint that Stripe can reach. Subscribe to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated` and `customer.subscription.deleted`.
+
+Set `STRIPE_PUBLISHABLE_KEY` in `.env.local` to the matching sandbox publishable key and restart the server to enable embedded checkout. Without it, checkout uses the hosted Stripe page. Enable Apple Pay, Google Pay and Link in Stripe payment settings and register the checkout domain for the relevant mode. Wallets appear only on eligible devices and browsers. Use the HTTPS development origin for wallet testing.
 
 ## How the app works
 

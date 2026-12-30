@@ -304,7 +304,7 @@ test(
         annual_buyers: 1,
         remaining_cents: 38000,
       });
-      const update = { topics: ['history', 'music', 'film', 'books'], version: 0 };
+      const update = { topics: ['history', 'music', 'film'], version: 0 };
       await j('/api/topics', update, 400);
       const addEpisode = db.prepare(
         `INSERT INTO episodes(id,session_id,day,created,status,content,duration)
@@ -316,12 +316,13 @@ test(
         const { duration } = await db.prepare('SELECT duration FROM episodes WHERE id=?').get(id);
         const seek = await j('/api/progress', { id, seconds: duration });
         assert.equal(seek.finished, false);
-        for (let played = 0; played < duration * 0.9; played += 60)
+        for (let played = 0; played < duration * 0.8; played += 60)
           await j('/api/progress', { id, seconds: duration, playedSeconds: Math.min(60, duration - played) });
       }
       assert.equal((await j('/api/session')).library.topics.canEdit, true);
       await j('/api/topics', { ...update, topics: [] }, 400);
       await j('/api/topics', { ...update, topics: ['unknown'] }, 400);
+      await j('/api/topics', { ...update, topics: [...update.topics, 'books'] }, 400);
       const updated = await j('/api/topics', update);
       assert.deepEqual(updated.library.topics.ids, update.topics);
       assert.equal(updated.library.show.episodes.length, 0);

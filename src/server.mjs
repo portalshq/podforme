@@ -1,3 +1,4 @@
+import { SESSION_COMPLETION_RATIO } from './listening-policy.mjs';
 import { smsEnabled, verifyPhone } from './recovery-sms.mjs';
 import { advocatePreferences, armAdvocacy, bindDevice, createShare, invitation, shareStats, newDevice, verifiedDevice } from './advocacy.mjs';
 import { handlePublicShare, handleWall, publishEpisode } from './public-share.mjs';
@@ -44,7 +45,7 @@ import {
   cancellationFor,
   refreshCancellation,
 } from './billing.mjs';
-import { generatePreview, generationAvailable, libraryFor, processQueue, schedule, updateShowTopics } from './jobs.mjs';
+import { generatePreview, generationAvailable, libraryFor, processQueue, schedule, showTopics, updateShowTopics } from './jobs.mjs';
 import { authenticate, authenticated, logout, requestCode } from './login.mjs';
 import { saveCancellationNote, saveCancellationReason } from './cancellation.mjs';
 
@@ -244,18 +245,11 @@ async function body(req, raw = false) {
   const data = Buffer.concat(chunks);
   return raw ? data : JSON.parse(data.toString() || '{}');
 }
-// function conflict(s) {
-//   const view = sessionView(s);
-//   const error = view.locked
-//     ? 'Your answers are locked for this show.'
-//     : 'Your preferences changed. Please review your saved answers.';
-//   return Object.assign(Error(error), { status: 409, state: view });
-// }
 
 async function profileConflict(current) {
   const state = await sessionView(current);
   const message = state.locked
-    ? 'Your answers are locked for this show.'
+    ? 'Your answers are locked.'
     : 'Your preferences changed. Review your saved answers.';
   return Object.assign(Error(message), { status: 409, state });
 }
@@ -398,13 +392,14 @@ function allowRequest(req, kind, limit) {
 }
 function securityHeaders(res, { viteDev = false } = {}) {
   const styleSrc = viteDev ? "style-src 'self' 'unsafe-inline'" : "style-src 'self'";
-  const connectSrc = viteDev ? "connect-src 'self' ws: wss:" : "connect-src 'self'";
+  const connectSrc = "connect-src 'self' https://api.stripe.com https://*.stripe.com https://link.com https://*.link.com" +
+    (viteDev ? " ws: wss:" : "");
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader(
     'Content-Security-Policy',
-    `default-src 'self'; img-src 'self' data:; ${styleSrc}; script-src 'self'; media-src 'self'; ${connectSrc}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`,
+    `default-src 'self'; img-src 'self' data: https://*.stripe.com https://*.link.com; ${styleSrc}; script-src 'self' https://js.stripe.com https://*.js.stripe.com; frame-src https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://link.com https://*.link.com; media-src 'self'; ${connectSrc}; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://*.stripe.com`,
   );
 }
 export async function handleRequest(req, res) {
@@ -602,7 +597,7 @@ export async function handleRequest(req, res) {
         });
         if (!await currentPreview(latest))
           return json(res, 503, {
-            error: 'Show creation is temporarily unavailable. Your answers are saved.',
+            error: 'Personalization is temporarily unavailable. Your answers are saved.',
             state: await sessionView(latest),
           });
         await processQueue();
@@ -610,13 +605,13 @@ export async function handleRequest(req, res) {
       }
       if (path === '/api/show/name' && req.method === 'POST') {
         if (!account || !await activeOrder(s.id))
-          return json(res, 401, { error: 'Sign in to rename your show.' });
+          return json(res, 401, { error: 'Sign in to rename your coach.' });
         const { name } = await body(req);
         if (typeof name !== 'string' || !name.trim() || name.trim().length > 60 || /[\x00-\x1f\x7f]/.test(name))
-          throw Error('Enter a show title of up to 60 characters.');
+          throw Error('Enter a title of up to 60 characters.');
         await transaction(async () => {
           const preview = await currentPreview(s);
-          if (preview?.status !== 'ready') throw Error('Your show is still being prepared.');
+          if (preview?.status !== 'ready') throw Error('Your coach is still being prepared.');
           const content = JSON.parse(preview.content);
           content.name = name.trim();
           await db.prepare('UPDATE previews SET content=? WHERE id=? AND session_id=?')
@@ -658,8 +653,8 @@ export async function handleRequest(req, res) {
           throw Error('Open your offer first.');
         if (!allowRequest(req, 'checkout', 8))
           return json(res, 429, { error: 'Please wait a minute before trying again.' });
-        const { billing } = await body(req);
-        return json(res, 200, await beginCheckout(s, billing, reactivation, giftConversion));
+        const { billing, hosted } = await body(req);
+        return json(res, 200, await beginCheckout(s, billing, reactivation, giftConversion, req.headers.host, hosted === true));
       }
       if (path === '/api/checkout/confirm' && req.method === 'POST') {
         const { id } = await body(req);
@@ -737,19 +732,19 @@ export async function handleRequest(req, res) {
       }
       if (path === '/api/share' && req.method === 'POST') {
         if (!account || !enabled || !(await activeOrder(s.id))?.subscription)
-          return json(res, 401, { error: 'Sign in to share your show.' });
+          return json(res, 401, { error: 'Sign in to share your coach.' });
         if (!allowRequest(req, 'share', 6)) return json(res, 429, { error: 'Please wait before trying again.' });
         const { episode } = await body(req);
         return json(res, 200, await createShare(s, episode, verifiedDevice(cookies.pf_device)));
       }
       if (path === '/api/topics' && req.method === 'POST') {
-        if (!account || !await activeOrder(s.id)) return json(res, 401, { error: 'Sign in to edit your show.' });
+        if (!account || !await activeOrder(s.id)) return json(res, 401, { error: 'Sign in to edit your coach.' });
         const changes = await body(req);
         await transaction(() => updateShowTopics(s, changes));
         return json(res, 200, await sessionView(s, account));
       }
       if (['/api/feedback', '/api/progress', '/api/episodes/retry'].includes(path) && req.method === 'POST') {
-        if (!account) return json(res, 401, { error: 'Sign in to open your show.' });
+        if (!account) return json(res, 401, { error: 'Sign in to access your coach.' });
         const b = await body(req);
         if (path === '/api/episodes/retry') {
           if (!allowRequest(req, 'episode', 3))
@@ -774,14 +769,14 @@ export async function handleRequest(req, res) {
             );
             await listen(episode, b.playedSeconds);
             const listening = await db.prepare('SELECT seconds FROM listening WHERE episode_id=?').get(episode.id);
-            finished = episode.duration > 0 && (listening?.seconds || 0) >= episode.duration * 0.9;
+            finished = episode.duration > 0 && (listening?.seconds || 0) >= episode.duration * SESSION_COMPLETION_RATIO;
             if (finished) {
               const added = await db.prepare('INSERT OR IGNORE INTO episode_completions VALUES(?)').run(episode.id);
               if (added.changes) await db.prepare('INSERT INTO launch_listens VALUES(?,?)').run(episode.id, Date.now());
               await engagementChanged(s.id);
             }
           });
-          return json(res, 200, { ok: true, finished, advocacy: { ...await shareStats(s.id), available: enabled && !!(await activeOrder(s.id))?.subscription } });
+          return json(res, 200, { ok: true, finished, topics: finished ? await showTopics(s) : undefined, advocacy: { ...await shareStats(s.id), available: enabled && !!(await activeOrder(s.id))?.subscription } });
         }
         if (!['more', 'less', 'save'].includes(b.value)) throw Error('Invalid feedback.');
         const saved = b.value === 'save' ? !episode.saved : !!episode.saved;

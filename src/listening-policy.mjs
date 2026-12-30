@@ -1,0 +1,2 @@
+export const SESSION_COMPLETION_RATIO = 0.8;
+export const TOPIC_EDIT_SESSIONS = 3;

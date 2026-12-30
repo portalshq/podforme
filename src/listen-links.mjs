@@ -72,14 +72,14 @@ async function card(req, res, card, privatePath, part) {
   const share = encodeURIComponent(link);
   const content = `<video controls playsinline poster="${path}/image" src="${path}/video"></video>
     <p><a download="learning-stack.png" href="${path}/image">Save card</a> · <a download="learning-stack.mp4" href="${path}/video">Save video</a></p>`;
-  if (privatePath && !card.published) return page(res, 'My 2027 Learning Stack',
+  if (privatePath && !card.published) return page(res, 'My Audio Coaching Stack',
     content + '<form method="post"><p>Anyone with the link will be able to see this card and play your clip.</p><button>Publish to share</button></form>');
   const ref = await db.prepare('SELECT code FROM campaign_links WHERE sender=? UNION ALL SELECT code FROM referrals WHERE sender=? LIMIT 1').get(card.session_id, card.session_id);
   const actions = privatePath ? `<p><a href="https://www.linkedin.com/sharing/share-offsite/?url=${share}">LinkedIn</a> ·
     <a href="https://twitter.com/intent/tweet?url=${share}">X</a> · <a href="https://wa.me/?text=${share}">WhatsApp</a></p>` :
-    `<a href="/start?utm_source=learning_stack&amp;ref=${ref.code}">Create your own show</a>`;
-  return page(res, 'My 2027 Learning Stack', content + actions,
-    `<meta property="og:title" content="My 2027 Learning Stack"><meta property="og:image" content="${link}/image">`);
+    `<a href="/start?utm_source=learning_stack&amp;ref=${ref.code}">Create your own audio coach</a>`;
+  return page(res, 'My Audio Coaching Stack', content + actions,
+    `<meta property="og:title" content="My Audio Coaching Stack"><meta property="og:image" content="${link}/image">`);
 }
 
 export async function handleLink(req, res, path, cookie, audio) {
@@ -110,13 +110,13 @@ export async function handleLink(req, res, path, cookie, audio) {
     if (req.method === 'POST') {
       if (!canResume || req.headers.origin !== origin) return missing(res);
       if (/(?:^|;\s*)pf_login=/.test(req.headers.cookie || '')) {
-        return page(res, 'Open your saved show', '<p>Use a private window to keep your current account signed in.</p>');
+        return page(res, 'Access your coach', '<p>Use a private window to keep your current account signed in.</p>');
       }
       res.setHeader('Set-Cookie', cookie('pf_session', s.id));
       return redirect(res, '/offer');
     }
     const action = canResume
-      ? '<form method="post"><p>Annual plan · $' + offer.annual_cents / 100 + ' per year</p><button>Review my show and plans</button></form>'
+      ? '<form method="post"><p>Annual plan · $' + offer.annual_cents / 100 + ' per year</p><button>Review my coach and plans</button></form>'
       : order ? '<p><a href="/login">Sign in to listen</a></p>' : '';
     return page(res, 'Your free preview', '<audio controls src="/listen/' + token + '/audio"></audio>' + action);
   }
@@ -124,8 +124,8 @@ export async function handleLink(req, res, path, cookie, audio) {
   if (kind === 'share' && order)
     return card(req, res, await db.prepare('SELECT * FROM learning_cards WHERE session_id=?').get(s.id), '/listen/' + token, part);
   if (part || kind === 'note' || (!order && !['stop', 'resume', 'gift', 'pass'].includes(kind))) return missing(res);
-  const labels = { more: 'Mark Useful', less: 'Skip this angle', play: 'Play episode', resume: 'Resume my show',
-    stop: 'Stop follow-ups', annual: 'Review annual billing', pass: 'Build my show', gift: 'Activate my gift', referral: 'Share a clip' };
+  const labels = { more: 'Mark Useful', less: 'Less like this', play: 'Start session', resume: 'Resume session',
+    stop: 'Stop follow-ups', annual: 'Review annual billing', pass: 'Build my coach', gift: 'Activate my gift', referral: 'Share a clip' };
   const clicked = req.method === 'GET' && req.headers['sec-fetch-user'] === '?1' && ['play', 'resume'].includes(kind);
   if (!clicked && req.method !== 'POST')
     return page(res, labels[kind], '<form method="post"><button>' + labels[kind] + '</button></form>');

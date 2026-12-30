@@ -15,9 +15,10 @@ import {
   switcherPreview,
   switcherEpisode,
 } from './episodes.js';
-import { giftCard, listener, topicLabels } from './listener.js';
+import { giftCard, listener, topicEditLabel, topicLabels } from './listener.js';
 import { confirmationContent, confirmationReply } from './confirmation.js';
 import { icons } from './icons.js';
+import { mountStripeCheckout } from './stripe-checkout.js';
 import {
   FUNNEL_STEPS,
   PROMPT_MIN_LENGTH,
@@ -82,6 +83,20 @@ let generationStep = 0;
 let adMode = false;
 let switcherGoal = 'decide';
 let switcherStyle = 'clear';
+let disposeCheckout;
+
+function clearPaymentForm() {
+  disposeCheckout?.();
+  disposeCheckout = undefined;
+  app.querySelector('[data-checkout-form]')?.remove();
+  app.querySelector('[data-act="hosted-pay"]')?.remove();
+  const pay = app.querySelector('[data-act="pay"]');
+  if (pay) {
+    pay.hidden = false;
+    pay.disabled = false;
+    pay.textContent = checkoutButtonLabel(pricingBreakdown());
+  }
+}
 
 function rateText() {
   return formatMoney(state.offer.monthly_cents) + '/mo or ' + formatMoney(state.offer.annual_cents) + '/yr';
@@ -263,6 +278,7 @@ function stepProgress() {
 }
 
 function frame(content, bottom = '', intro = '') {
+  clearPaymentForm();
   if (!app.querySelector('.funnel-shell')) {
     app.innerHTML = `<div class="funnel-shell">
       <header class="funnel-head">
@@ -754,7 +770,7 @@ function generate() {
   const stages = generationStages();
   frame(`<div class="generation-stage">
     <h1 class="heading">Designing your 2027 coaching syllabus…</h1>
-    <p class="body">Tailoring Session 1 and your same-day drill to your goals and focus prompt.</p>
+    <p class="body">Tailoring Session 1 to your goals and focus prompt.</p>
     ${profile.focusPrompt ? `<p class="body meta generation-echo">“${esc(profile.focusPrompt)}”</p>` : ''}
     <div class="primary-card generation-list body" role="status">
       ${stages.map((label) => `<div><span class="marker" aria-hidden="true"></span><span>${esc(label)}</span></div>`).join('')}
@@ -845,7 +861,7 @@ function checkout() {
     <div class="activation-cart">
       <header class="cart-header">
         <h1 class="heading">Your 2027 personal coach is ready</h1>
-        <p class="body meta">${esc(goal.label)}, ${profile.duration} minutes each ${esc(ROUTINES.find(item => item.id === profile.routine)?.id.toLowerCase())} at ${esc(formatClock(profile.time))}.</p>
+        <p class="body meta">${esc(goal.short)}, ${profile.duration} minutes each ${esc(ROUTINES.find(item => item.id === profile.routine)?.id.toLowerCase())} at ${esc(formatClock(profile.time))}.</p>
       </header>
       <section class="primary-card cart-preview-card" aria-label="Session 1 preview">
         <p class="body">${esc(show.name)}</p>
@@ -903,10 +919,10 @@ function checkout() {
             <dd><span data-plan-total>${formatMoney(p.totalCents)}</span> <span class="meta" data-plan-renewal>(${p.monthly ? 'renews monthly' : 'renews in 12 months'} · cancel anytime)</span></dd>
           </div>
         </dl>
-        <p class="body delivery-row">
+        <dl class="body delivery-row">
           <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>
           <span class="body meta">Use ${esc(deliveryEmail)} to sign in after checkout.</span>
-        </p>
+        </dl>
       </section>
     </div>`,
     checkoutActions(),
@@ -932,10 +948,10 @@ function login() {
   const paid = !!state.paymentEmail;
   const code = !!loginEmail;
   app.innerHTML = `${header()}<main class="privacy-panel login">
-    <h1 class="heading">${paid ? 'Open your show' : 'Sign in to PodForMe'}</h1>
+    <h1 class="heading">${paid ? 'Access your coach' : 'Sign in to PodForMe'}</h1>
     <p class="body">${
       testCode && code
-        ? 'Your test code is <strong>' + esc(testCode) + '</strong>. Enter it below to open your show.'
+        ? 'Your test code is <strong>' + esc(testCode) + '</strong>. Enter it below to access your coach.'
         : code
         ? 'Enter the six-digit code we sent to ' + esc(email) + '.'
         : paid
@@ -1082,6 +1098,13 @@ function playbackState(audio) {
   return playback.get(audio);
 }
 
+function refreshTopicEdit(topics) {
+  const edit = app.querySelector('[data-act="edit-topics"]');
+  if (!edit || !topics) return;
+  edit.disabled = !topics.canEdit;
+  edit.textContent = topicEditLabel(topics);
+}
+
 function sendPlayback(audio, state, opening = false) {
   const id = audio.dataset.mediaId;
   if (!state?.library?.episodes.some(ep => ep.id === id && ep.audio)) return;
@@ -1092,6 +1115,10 @@ function sendPlayback(audio, state, opening = false) {
   const position = audio.currentTime;
   entry.chain = entry.chain.then(async () => {
     const result = await api('/api/progress', { id, seconds: position, playedSeconds: seconds });
+    if (state?.library && result.topics) {
+      state.library.topics = result.topics;
+      refreshTopicEdit(result.topics);
+    }
     if (state?.library && result.advocacy) {
       const changed = state.library.advocacy?.eligible !== result.advocacy.eligible;
       state.library.advocacy = result.advocacy;
@@ -1143,6 +1170,57 @@ function refreshGiftCard() {
   if (card) card.remove();
   const markup = giftCard(state.library?.advocacy, current);
   if (markup) app.querySelector('.listening')?.insertAdjacentHTML('afterend', markup);
+}
+
+async function shareEpisodeOnce(button, id) {
+  const status = button.closest('.listening').querySelector('.clip-status');
+  button.disabled = true;
+  status.textContent = 'Preparing your public clip…';
+  try {
+    const linkPromise = api('/api/episode-share', { episode: id })
+      .then(({ url }) => new URL(url, location.origin).href);
+    // Start clipboard access during the click on browsers that support deferred clipboard data.
+    let pendingCopy;
+    if (!navigator.share && navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+      try {
+        const item = new ClipboardItem({
+          'text/plain': linkPromise.then(link => new Blob([link], { type: 'text/plain' })),
+        });
+        pendingCopy = navigator.clipboard.write([item]).then(() => true, () => false);
+      } catch { /* Fall back to copying the resolved link. */ }
+    }
+    const link = await linkPromise;
+    if (pendingCopy && await pendingCopy) {
+      status.textContent = 'Public clip link copied.';
+      return;
+    }
+    if (navigator.share && (!navigator.userActivation || navigator.userActivation.isActive)) {
+      try {
+        await navigator.share({ title: 'PodForMe clip', url: link });
+        status.textContent = 'Clip shared.';
+        return;
+      } catch (problem) {
+        if (problem.name === 'AbortError') {
+          status.textContent = 'Sharing canceled.';
+          return;
+        }
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(link);
+      status.textContent = 'Public clip link copied.';
+    } catch {
+      status.replaceChildren('Public clip: ');
+      const anchor = document.createElement('a');
+      anchor.href = link;
+      anchor.textContent = 'Open clip link';
+      status.append(anchor);
+    }
+  } catch (problem) {
+    status.textContent = problem.message || 'Couldn’t create the clip. Please try again.';
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function shareClip(id, gift = true) {
@@ -1228,8 +1306,7 @@ async function refreshLibrary() {
     const current = next.library.episodes[0];
     apply(next);
     refreshGiftCard();
-    const edit = app.querySelector('[data-act="edit-topics"]');
-    if (edit) edit.hidden = !next.library.topics?.canEdit;
+    refreshTopicEdit(next.library.topics);
     if (current?.status !== previous?.status || current?.id !== previous?.id) {
       const audio = app.querySelector('audio');
       if (audio && !audio.paused) {
@@ -1631,14 +1708,41 @@ async function transition(action) {
     } else if (action === 'pay') {
       if (state.offer.mobileTest) return testCheckout();
       track('checkout_started', { billing: checkoutBilling });
-      const { url } = await api('/api/checkout', { billing: checkoutBilling });
+      const result = await api('/api/checkout', { billing: checkoutBilling });
+      if (result.url) return location.assign(result.url);
+      if (!result.clientSecret || !result.publishableKey) throw Error('Payment form could not load. Please try again.');
+      const pay = app.querySelector('[data-act="pay"]');
+      const container = document.createElement('section');
+      container.className = 'primary-card payment-form';
+      container.dataset.checkoutForm = '';
+      container.setAttribute('aria-label', 'Payment');
+      app.querySelector('.activation-cart').append(container);
+      pay.disabled = true;
+      pay.textContent = 'Loading payment form…';
+      try {
+        const dispose = await mountStripeCheckout({
+          container, button: pay, ...result,
+        });
+        if (!container.isConnected) return dispose();
+        disposeCheckout = dispose;
+        pay.textContent = checkoutButtonLabel(pricingBreakdown());
+        container.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      } catch (problem) {
+        clearPaymentForm();
+        app.querySelector('.actions')?.insertAdjacentHTML('beforeend',
+          '<button type="button" class="body link-button" data-act="hosted-pay">Continue to secure checkout</button>');
+        throw problem;
+      }
+    } else if (action === 'hosted-pay') {
+      const { url } = await api('/api/checkout', { billing: checkoutBilling, hosted: true });
+      if (!url) throw Error('Checkout could not load. Please try again.');
       location.assign(url);
     } else if (action === 'cancel-test') {
       app.querySelector('.back').dataset.act = 'back';
       navigate('checkout', true);
     } else if (action === 'confirm-test' && state.offer.mobileTest) {
       track('checkout_started', { billing: checkoutBilling });
-      const { url } = await api('/api/checkout', { billing: checkoutBilling });
+      const { url } = await api('/api/checkout', { billing: checkoutBilling, hosted: true });
       location.assign(url);
     } else if (action === 'send-code' || action === 'resend') {
       const email = state.paymentEmail || loginEmail || form.elements.email.value;
@@ -1772,6 +1876,7 @@ app.addEventListener('click', async (event) => {
 */
   if (act === 'checkout-plan') {
     if (checkoutBilling === value) return;
+    clearPaymentForm();
     checkoutBilling = value;
     const p = pricingBreakdown();
     const label = p.monthly ? 'Monthly' : 'Annual';
@@ -1801,7 +1906,7 @@ app.addEventListener('click', async (event) => {
     return;
   }
   if (act === 'share-clip') return shareClip(value);
-  if (act === 'share-episode') return shareClip(value, false);
+  if (act === 'share-episode') return shareEpisodeOnce(element, value);
   if (act === 'close-share') return element.closest('dialog').close();
   if (act === 'publish-clip') return publishClip(element);
   if (act === 'edit-topics') return editTopics();
@@ -1846,7 +1951,7 @@ app.addEventListener('click', async (event) => {
         btn.setAttribute('aria-pressed', String(active));
       });
       if (value === 'save') {
-        element.textContent = updated.saved ? 'Saved' : 'Save';
+        element.querySelector('span').textContent = updated.saved ? 'Saved' : 'Save';
         const saved = state.library.episodes.filter((ep) => ep.saved);
         const section = app.querySelector('[aria-label="Saved sessions"]');
         section?.remove();
