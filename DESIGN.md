@@ -76,9 +76,9 @@ components:
 
 ## Overview
 
-**Creative North Star: "A daily coaching syllabus built around what you want to master."**
+**Creative North Star: "A daily audio coach built around what you want to master."**
 
-Start with the member’s coaching goal below the hero. Ask about their focus areas on the next page, then preview a Curriculum of One session anchored to their goal. Calibrate their coaching style and blind spots before designing their 5-session syllabus, cover, playable preview, and same-day action drill.
+Start with the member’s coaching goal below the hero. Ask about their coaching topics on the next page, then preview a Curriculum of One session anchored to their goal. Calibrate their coaching style and blind spots before designing their 5-session syllabus, cover, playable preview, and same-day action drill.
 
 Use editorial photography on the campaign page and square artwork for the show. Keep the questionnaire quiet and focused so the listener can move through it with one hand.
 

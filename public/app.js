@@ -414,9 +414,9 @@ function outcome() {
   const topics = selectedTopics().map(item => item.label).join(' · ');
   frame(
     `<h1 class="heading">Here’s what your coaching plan looks like.</h1>
-    <p class="body">Your focus areas · ${esc(topics)}</p>
+    <p class="body">Your coaching topics · ${esc(topics)}</p>
     <section class="primary-card sample-format">
-      <p class="body meta">Curriculum of One · ${esc(sample.showName)}</p>
+      <p class="body meta">${esc(sample.showName)}</p>
       ${offerPreview(sample.cover, sample)}
     </section>
     ${coachingPillars()}`,
@@ -454,16 +454,16 @@ function topics() {
   const suggestions = ids.map(id => topicsCatalog.find(item => item.id === id));
   topicQuery = '';
   frame(
-    `<section class="suggestions" aria-label="Suggested focus areas">
+    `<section class="suggestions" aria-label="Suggested topics">
       ${choices(suggestions, 'topics', 'topic-chips')}
     </section>
-    <section class="browse-topics" aria-label="All focus areas">
+    <section class="browse-topics" aria-label="All topics">
       ${topicPicker()}
     </section>`,
     nextButton(),
     `<h1 class="heading">${esc(goal.label)}</h1>
     <div class="topic-bar">
-      <p class="body">Choose up to three focus areas for your syllabus.
+      <p class="body">Choose up to three coaching topics.
         <span class="topic-count" role="status">${profile.topics.length} of ${limits.topics} selected</span>
       </p>
     ${nextButton("Continue", "button small")}
@@ -745,8 +745,8 @@ function emailStep() {
         <p class="body meta email-reassurance">No spam. Unsubscribe anytime. <a href="/privacy" target="_blank" rel="noopener">Privacy and data</a></p>
       </div>
       ${state.followups ? `<label class="body consent">
-        <input type="checkbox" id="followups" ${followups ? 'checked' : ''}>
-        <span>Email me session reminders, coaching drills, and offers. I can opt out anytime.</span>
+        <input type="checkbox" id="followups" ${'checked'}>
+        <span>Email me session reminders, coaching drills, and offers. Opt out anytime.</span>
       </label>` : ''}
     </section>`,
     nextButton('Build my custom session →'),
@@ -1036,15 +1036,15 @@ function editTopics() {
   const dialog = document.createElement('dialog');
   dialog.className = 'topic-editor';
   dialog.setAttribute('aria-labelledby', 'edit-heading');
-  dialog.innerHTML = `<h2 class="heading" id="edit-heading">Your focus areas</h2>
-    <p class="body">Choose up to ${LIBRARY_TOPIC_LIMIT} focus areas for future sessions.
+  dialog.innerHTML = `<h2 class="heading" id="edit-heading">Your coaching topics</h2>
+    <p class="body">Choose up to ${LIBRARY_TOPIC_LIMIT} topics for future sessions.
       <span class="topic-count" role="status">${ids.length} of ${LIBRARY_TOPIC_LIMIT} selected</span>
     </p>
     ${topicPicker()}
     <div class="body live-error" role="alert"></div>
     <div class="actions">
       ${button('Cancel', 'cancel-topics', 'button secondary')}
-      ${button('Save focus areas', 'save-topics')}
+      ${button('Save coaching topics', 'save-topics')}
     </div>`;
   dialog.dataset.version = version;
   dialog.addEventListener('close', () => {
@@ -1066,7 +1066,7 @@ async function saveTopics() {
     apply(next);
     if (next.library.topics.version) app.querySelector('[aria-label="Up next in your syllabus"]')?.remove();
     app.querySelector('.library-topics').textContent = topicLabels(next.library.topics.ids);
-    app.querySelector('.topic-status').textContent = 'Focus areas saved for future sessions.';
+    app.querySelector('.topic-status').textContent = 'Coaching topics saved for future sessions.';
   } catch (problem) {
     showError(problem.message, dialog);
     if (problem.status === 409) {
