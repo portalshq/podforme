@@ -123,6 +123,7 @@ export async function beginGiftPass(months, email) {
   const checkout = await stripe.checkout.sessions.create({
     mode: 'payment', client_reference_id: id, metadata,
     integration_identifier: 'giftpass_' + Array.from({ length: 8 }, () => String.fromCharCode(97 + randomInt(26))).join(''),
+    managed_payments: { enabled: false },
     adaptive_pricing: { enabled: false },
     line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: pass.cents,
       product_data: { name: 'PodForMe ' + months + '-month Gift Pass' } } }],
@@ -227,6 +228,7 @@ async function checkout(s, billing = 'annual', reactivate = false, giftConversio
           .replace(/[^a-f]/g, '')
           .padEnd(8, 'a')
           .slice(0, 8),
+      managed_payments: { enabled: false },
       adaptive_pricing: { enabled: false },
       ...(useElements ? {
         ui_mode: 'elements',

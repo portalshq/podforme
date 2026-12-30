@@ -22,6 +22,8 @@ test('embedded checkout reuses its session and can switch to hosted checkout', a
         recurring: { interval: 'year', interval_count: 1 },
       }));
       replace(stripe.checkout.sessions, 'create', async input => {
+        assert.deepEqual(input.managed_payments, { enabled: false });
+        assert.deepEqual(input.adaptive_pricing, { enabled: false });
         const id = 'cs_test_' + (++creates);
         const session = { ...input, id, status: 'open',
           ...(input.ui_mode === 'elements' ? { client_secret: 'secret_fixture' } : { url: 'https://checkout.stripe.com/' + id }) };

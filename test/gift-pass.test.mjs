@@ -27,6 +27,8 @@ test('Gift Pass checkout requires a verified payment and grants the purchased te
   let checkout;
   t.mock.method(Object.getPrototypeOf(stripe.accounts), 'retrieveCurrent', async () => ({ id: 'acct' }));
   t.mock.method(Object.getPrototypeOf(stripe.checkout.sessions), 'create', async input => {
+    assert.deepEqual(input.managed_payments, { enabled: false });
+    assert.deepEqual(input.adaptive_pricing, { enabled: false });
     const amount = input.line_items[0].price_data.unit_amount;
     checkout = { ...input, id: 'cs_' + input.client_reference_id, status: 'complete', livemode: false,
       currency: 'usd', amount_total: amount, amount_subtotal: amount, url: 'https://checkout.example.org/' };
