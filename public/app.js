@@ -2218,8 +2218,16 @@ async function openSession() {
       const audio = app.querySelector('.tracked-audio');
       if (audio) void audio.play().catch(() => audio.focus());
     }
-  } catch {
-    app.innerHTML = '<main class="body loading">Unable to open PodForMe. Reload and try again.</main>';
+  } catch (error) {
+    console.error('Could not open PodForMe', error);
+    app.innerHTML = `<main class="body loading">
+      <p>Unable to open PodForMe. Your saved answers are still available.</p>
+      <button type="button" class="button">Try again</button>
+    </main>`;
+    app.querySelector('button').addEventListener('click', () => {
+      app.innerHTML = '<main class="body loading">Opening PodForMe…</main>';
+      void openSession();
+    });
   }
 }
 

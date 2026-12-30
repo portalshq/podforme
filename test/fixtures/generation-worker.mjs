@@ -51,4 +51,12 @@ assert.equal(researchCalls, 2);
 assert.equal(writeCalls, 1);
 assert.equal(narrationCalls, 1);
 assert.equal((await db.prepare("SELECT step FROM sessions WHERE id='session'").get()).step, 'checkout');
+await db.prepare("INSERT INTO previews(id,session_id,rev,status,content,created) VALUES('second','session',1,'generating','{}',?)")
+  .run(new Date().toISOString());
+await processQueue({ previewId: 'second', drain: true });
+await Promise.all(tasks.splice(0));
+assert.equal((await db.prepare("SELECT status FROM previews WHERE id='second'").get()).status, 'ready');
+assert.equal(researchCalls, 3);
+assert.equal(writeCalls, 2);
+assert.equal(narrationCalls, 2);
 await db.close();

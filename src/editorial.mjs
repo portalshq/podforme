@@ -21,7 +21,7 @@ export const TASTE_SELECTION_LIMIT = 3;
 
 const LEGACY_GOAL_MAP = {
   explore: 'habits',
-  inspire: 'commute',
+  commute: 'inspire',
 };
 
 export const GOAL_ALIASES = {
@@ -46,8 +46,8 @@ export const GOAL_ALIASES = {
   decision: 'decide',
   decisions: 'decide',
   models: 'decide',
-  commute: 'commute',
-  practice: 'commute',
+  commute: 'inspire',
+  practice: 'inspire',
   inspire: 'inspire',
   entertain: 'inspire',
   stories: 'inspire',

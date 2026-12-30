@@ -57,14 +57,15 @@ test('goal alias resolution maps paid ad query params cleanly', () => {
   assert.equal(resolveGoalParam('skill'), 'learn');
   assert.equal(resolveGoalParam('decisions'), 'decide');
   assert.equal(resolveGoalParam('informed'), 'ahead');
-  assert.equal(resolveGoalParam('entertain'), 'commute');
+  assert.equal(resolveGoalParam('entertain'), 'inspire');
   assert.equal(resolveGoalParam('explore'), 'habits');
   assert.equal(resolveGoalParam('habits'), 'habits');
-  assert.equal(resolveGoalParam('commute'), 'commute');
+  assert.equal(resolveGoalParam('commute'), 'inspire');
   assert.equal(resolveGoalParam('career'), 'career');
   assert.equal(resolveGoalParam('unknown'), '');
   assert.equal(validateProfile({ ...p, goal: 'explore' }, true).goal, 'habits');
-  assert.equal(validateProfile({ ...p, goal: 'inspire' }, true).goal, 'commute');
+  assert.equal(validateProfile({ ...p, goal: 'inspire' }, true).goal, 'inspire');
+  assert.equal(validateProfile({ ...p, goal: 'commute' }, true).goal, 'inspire');
   assert.equal(isValidEmail('maya@example.com'), true);
   assert.equal(isValidEmail('bad@'), false);
   assert.equal(PROMPT_MIN_LENGTH, 25);

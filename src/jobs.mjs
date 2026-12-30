@@ -372,6 +372,8 @@ export async function processQueue({ previewId, drain = false } = {}) {
         while (process.env.VERCEL && (table === 'episodes' || drain) && more && Date.now() - started < 120000) {
           next = await db.prepare(`SELECT * FROM ${table} WHERE id=? AND status='generating'`).get(job.id);
           if (!next) break;
+          // Speech and encoding can take longer than an editorial request.
+          if (JSON.parse(next.content).script && Date.now() - started > 60000) break;
           more = await runJob(table, next, true);
         }
       })()

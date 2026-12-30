@@ -14,7 +14,7 @@ import { recording, openRecording, removeRecording } from './audio-storage.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { statSync, createReadStream, existsSync, unlinkSync } from 'node:fs';
 import { join, resolve, extname } from 'node:path';
-import { DEFAULT_PROFILE, FUNNEL_STEPS, fallbackTasteConcepts, normalizeTimeZone, validateProfile } from './editorial.mjs';
+import { DEFAULT_PROFILE, FUNNEL_STEPS, fallbackTasteConcepts, normalizeTimeZone, resolveGoalParam, validateProfile } from './editorial.mjs';
 import { generateTasteConcepts } from './program.mjs';
 import { resolvePublicSources } from './source-urls.mjs';
 import {
@@ -149,6 +149,7 @@ async function sessionView(s, account) {
     'SELECT 1 FROM referral_claims WHERE recipient=? UNION ALL SELECT 1 FROM gift_passes WHERE recipient=?'
   ).get(s.id, s.id);
   const { conceptOptions, ...profile } = { ...DEFAULT_PROFILE, ...JSON.parse(s.profile) };
+  profile.goal = resolveGoalParam(profile.goal) || profile.goal;
   profile.timezone = normalizeTimeZone(profile.timezone);
   let step = s.step === 'frustrations' ? 'taste' : s.step;
   const pricing = account ? await offerFor(s.id) : offer;
@@ -493,7 +494,7 @@ export async function handleRequest(req, res) {
         if (account && enabled) await bindDevice(account.id, verifiedDevice(cookies.pf_device));
         if (process.env.VERCEL) {
           const preview = await currentPreview(s);
-          if (preview?.status === 'generating') await processQueue({ previewId: preview.id });
+          if (preview?.status === 'generating') await processQueue({ previewId: preview.id, drain: true });
         }
         return json(res, 200, await sessionView(s, account));
       }
@@ -610,7 +611,8 @@ export async function handleRequest(req, res) {
             error: 'Personalization is temporarily unavailable. Your answers are saved.',
             state: await sessionView(latest),
           });
-        await processQueue();
+        const preview = await currentPreview(latest);
+        if (preview?.status === 'generating') await processQueue({ previewId: preview.id, drain: true });
         return json(res, 202, await sessionView(latest, account));
       }
       if (path === '/api/show/name' && req.method === 'POST') {
@@ -845,8 +847,8 @@ export async function handleRequest(req, res) {
       return res.end();
     }
     const file =
-      path === '/editorial.mjs' || path === '/src/cancellation.mjs'
-        ? join(root, path === '/editorial.mjs' ? 'src/editorial.mjs' : 'src/cancellation.mjs')
+      path === '/editorial.mjs' || path === '/src/editorial.mjs' || path === '/src/cancellation.mjs'
+        ? join(root, path === '/src/cancellation.mjs' ? 'src/cancellation.mjs' : 'src/editorial.mjs')
         : path === '/' ||
             [
               '/start',

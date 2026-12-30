@@ -32,7 +32,8 @@ test('sampler has three fixed show identities and four distinct styles per goal'
       const preview = switcherPreview(goal, style);
       assert.ok(preview.includes(`${coverDirectory}/${show.cover}.webp`));
       assert.ok(preview.includes(show.name));
-      assert.ok(preview.includes('Curriculum of One'));
+      assert.ok(preview.includes('show-identity'));
+      assert.ok(sampleSwitcher(goal, style).includes('Curriculum of One sample switcher'));
       assert.ok(existsSync('public' + episode.audio));
       assert.ok(statSync('public' + episode.audio).size > 10000);
       titles.add(episode.title);
