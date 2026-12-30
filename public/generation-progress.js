@@ -4,7 +4,7 @@ export const GENERATION_STAGES = [
   { id: 'research', label: 'Researching your topics', seconds: 45, start: 92, end: 95 },
   { id: 'write', label: 'Writing your sessions', seconds: 35, start: 95, end: 98 },
   { id: 'narration', label: 'Recording your preview', seconds: 40, start: 98, end: 99 },
-  { id: 'persist', label: 'Finishing your show', seconds: 5, start: 99, end: 99 },
+  { id: 'persist', label: 'Finishing your first session', seconds: 5, start: 99, end: 99 },
 ];
 
 export function generationEstimate(stage, started, time = Date.now()) {

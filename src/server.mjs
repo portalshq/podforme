@@ -665,8 +665,8 @@ export async function handleRequest(req, res) {
           throw Error('Open your offer first.');
         if (!allowRequest(req, 'checkout', 8))
           return json(res, 429, { error: 'Please wait a minute before trying again.' });
-        const { billing, hosted } = await body(req);
-        return json(res, 200, await beginCheckout(s, billing, reactivation, giftConversion, req.headers.host, hosted === true));
+        const { billing } = await body(req);
+        return json(res, 200, await beginCheckout(s, billing, reactivation, giftConversion, req.headers.host));
       }
       if (path === '/api/checkout/confirm' && req.method === 'POST') {
         const { id } = await body(req);

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-test('embedded checkout reuses its session and can switch to hosted checkout', async () => {
+test('checkout redirects to Stripe and replaces legacy embedded sessions', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'podforme-elements-'));
   try {
     const script = `
@@ -24,6 +24,7 @@ test('embedded checkout reuses its session and can switch to hosted checkout', a
       replace(stripe.checkout.sessions, 'create', async input => {
         assert.deepEqual(input.managed_payments, { enabled: false });
         assert.deepEqual(input.adaptive_pricing, { enabled: false });
+        assert.equal(input.ui_mode, 'hosted_page');
         const id = 'cs_test_' + (++creates);
         const session = { ...input, id, status: 'open',
           ...(input.ui_mode === 'elements' ? { client_secret: 'secret_fixture' } : { url: 'https://checkout.stripe.com/' + id }) };
@@ -38,11 +39,14 @@ test('embedded checkout reuses its session and can switch to hosted checkout', a
         .run('session', now(), now(), '{}', 'checkout', 'A', '{}');
       const user = { id: 'session', profile: '{}' };
       const first = await beginCheckout(user, 'annual', false, false, 'localhost:5173');
-      assert.deepEqual(first, { clientSecret: 'secret_fixture', publishableKey: 'pk_test_fixture' });
-      assert.equal(sessions.get('cs_test_1').return_url, 'http://localhost:5173/checkout/return?session_id={CHECKOUT_SESSION_ID}');
+      assert.deepEqual(first, { url: 'https://checkout.stripe.com/cs_test_1' });
+      assert.equal(sessions.get('cs_test_1').success_url, 'http://localhost:5173/checkout/return?session_id={CHECKOUT_SESSION_ID}');
+      assert.equal(sessions.get('cs_test_1').cancel_url, 'http://localhost:5173/offer');
       assert.deepEqual(await beginCheckout(user, 'annual'), first);
       assert.equal(creates, 1);
-      const hosted = await beginCheckout(user, 'annual', false, false, 'localhost:5173', true);
+      sessions.get('cs_test_1').ui_mode = 'elements';
+      delete sessions.get('cs_test_1').url;
+      const hosted = await beginCheckout(user, 'annual', false, false, 'localhost:5173');
       assert.equal(sessions.get('cs_test_1').status, 'expired');
       assert.equal(hosted.url, 'https://checkout.stripe.com/cs_test_2');
       const id = 'a'.repeat(64);
@@ -65,7 +69,7 @@ test('embedded checkout reuses its session and can switch to hosted checkout', a
       };
       await handleRequest(request, res);
       assert.equal(status, 200, JSON.stringify(response));
-      assert.deepEqual(response, first);
+      assert.deepEqual(response, { url: 'https://checkout.stripe.com/cs_test_3' });
     `;
     const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
       cwd: new URL('../', import.meta.url), encoding: 'utf8', timeout: 15000,

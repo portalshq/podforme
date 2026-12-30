@@ -158,10 +158,9 @@ export async function offerFor(id) {
     monthly_cents: lock.monthly_amount, monthly_available: !!lock.monthly_price };
 }
 
-async function checkout(s, billing = 'annual', reactivate = false, giftConversion = false, requestHost, hosted = false, diagnostic = {}) {
+async function checkout(s, billing = 'annual', reactivate = false, giftConversion = false, requestHost, diagnostic = {}) {
   diagnostic.stage = 'configuration';
   const returnOrigin = checkoutReturnOrigin(origin, requestHost, live);
-  const useElements = !!publishableKey && !hosted;
   if (!offer.available || ((await activeOrder(s.id))?.price_id === 'gift' && !giftConversion)) throw unavailable();
   if (!['annual', 'monthly'].includes(billing)) throw unavailable();
   const lock = await lockedPrices(s.id);
@@ -179,7 +178,7 @@ async function checkout(s, billing = 'annual', reactivate = false, giftConversio
   if (prior?.stripe_id && ['open', 'processing'].includes(prior.status)) {
     const existing = await stripe.checkout.sessions.retrieve(prior.stripe_id);
     if (existing.status === 'open') {
-      if (prior.price_id === selectedPrice && (existing.ui_mode === 'elements' ? useElements : true))
+      if (prior.price_id === selectedPrice && existing.ui_mode !== 'elements' && existing.url)
         return checkoutResult(existing);
       // A buyer returning from Checkout may switch plans. Expire the old payment URL first.
       await stripe.checkout.sessions.expire(prior.stripe_id);
@@ -230,13 +229,9 @@ async function checkout(s, billing = 'annual', reactivate = false, giftConversio
           .slice(0, 8),
       managed_payments: { enabled: false },
       adaptive_pricing: { enabled: false },
-      ...(useElements ? {
-        ui_mode: 'elements',
-        return_url: returnOrigin + '/checkout/return?session_id={CHECKOUT_SESSION_ID}',
-      } : {
-        success_url: returnOrigin + '/checkout/return?session_id={CHECKOUT_SESSION_ID}',
-        cancel_url: returnOrigin + '/offer',
-      }),
+      ui_mode: 'hosted_page',
+      success_url: returnOrigin + '/checkout/return?session_id={CHECKOUT_SESSION_ID}',
+      cancel_url: returnOrigin + '/offer',
     },
     { idempotencyKey: 'podforme-checkout-' + attempt.id },
   );
@@ -248,10 +243,10 @@ async function checkout(s, billing = 'annual', reactivate = false, giftConversio
   return checkoutResult(created);
 }
 
-export async function beginCheckout(s, billing, reactivate = false, giftConversion = false, requestHost, hosted = false) {
+export async function beginCheckout(s, billing, reactivate = false, giftConversion = false, requestHost) {
   const diagnostic = {};
   try {
-    return await checkout(s, billing, reactivate, giftConversion, requestHost, hosted, diagnostic);
+    return await checkout(s, billing, reactivate, giftConversion, requestHost, diagnostic);
   } catch (error) {
     console.error(JSON.stringify({ event: 'checkout.failed', ...checkoutFailureDetails(error, diagnostic.stage) }));
     throw error.status ? error : unavailable();

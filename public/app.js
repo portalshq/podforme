@@ -19,7 +19,6 @@ import {
 import { giftCard, listener, topicEditLabel, topicLabels } from './listener.js';
 import { confirmationContent, confirmationReply } from './confirmation.js';
 import { icons } from './icons.js';
-import { mountStripeCheckout } from './stripe-checkout.js';
 import {
   FUNNEL_STEPS,
   PROMPT_MIN_LENGTH,
@@ -84,11 +83,7 @@ let generationPercent = 90;
 let adMode = false;
 let switcherGoal = 'decide';
 let switcherStyle = 'clear';
-let disposeCheckout;
-
 function clearPaymentForm() {
-  disposeCheckout?.();
-  disposeCheckout = undefined;
   app.querySelector('[data-checkout-form]')?.remove();
   app.querySelector('[data-act="hosted-pay"]')?.remove();
   const pay = app.querySelector('[data-act="pay"]');
@@ -1703,34 +1698,8 @@ async function transition(action) {
       if (state.offer.mobileTest) return testCheckout();
       track('checkout_started', { billing: checkoutBilling });
       const result = await api('/api/checkout', { billing: checkoutBilling });
-      if (result.url) return location.assign(result.url);
-      if (!result.clientSecret || !result.publishableKey) throw Error('Payment form could not load. Please try again.');
-      const pay = app.querySelector('[data-act="pay"]');
-      const container = document.createElement('section');
-      container.className = 'primary-card payment-form';
-      container.dataset.checkoutForm = '';
-      container.setAttribute('aria-label', 'Payment');
-      app.querySelector('.activation-cart').append(container);
-      pay.disabled = true;
-      pay.textContent = 'Loading payment form…';
-      try {
-        const dispose = await mountStripeCheckout({
-          container, button: pay, ...result,
-        });
-        if (!container.isConnected) return dispose();
-        disposeCheckout = dispose;
-        pay.textContent = checkoutButtonLabel(pricingBreakdown());
-        container.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      } catch (problem) {
-        clearPaymentForm();
-        app.querySelector('.actions')?.insertAdjacentHTML('beforeend',
-          '<button type="button" class="body link-button" data-act="hosted-pay">Continue to secure checkout</button>');
-        throw problem;
-      }
-    } else if (action === 'hosted-pay') {
-      const { url } = await api('/api/checkout', { billing: checkoutBilling, hosted: true });
-      if (!url) throw Error('Checkout could not load. Please try again.');
-      location.assign(url);
+      if (!result.url) throw Error('Checkout could not load. Please try again.');
+      return location.assign(result.url);
     } else if (action === 'cancel-test') {
       app.querySelector('.back').dataset.act = 'back';
       navigate('checkout', true);
@@ -1804,7 +1773,7 @@ app.addEventListener('click', async (event) => {
     const sample = element.closest('#sample');
     const audio = sample?.querySelector('audio');
     if (!audio) return;
-    if (audio.paused) await audio.play().catch(() => showError('Unable to play this episode. Please try again.', sample));
+    if (audio.paused) await audio.play().catch(() => console.error('Unable to play this episode. Please try again.', sample));
     else audio.pause();
     return;
   }
@@ -1914,7 +1883,7 @@ app.addEventListener('click', async (event) => {
     sample?.scrollIntoView({ block: 'start' });
     showError('', sample || app);
     if (audio) {
-      await audio.play().catch(() => showError('Unable to play this episode. Please try again.', sample));
+      await audio.play().catch(() => console.error('Unable to play this episode. Please try again.', sample));
     }
     return;
   }
@@ -1928,7 +1897,7 @@ app.addEventListener('click', async (event) => {
     const audio = element.closest('.offer-preview')?.querySelector('audio') || app.querySelector('audio.tracked-audio');
     if (!audio) return;
     if (audio.paused)
-      await audio.play().catch(() => showError('Unable to play this episode. Please try again.'));
+      await audio.play().catch(() => console.error('Unable to play this episode. Please try again.'));
     else audio.pause();
     return;
   }

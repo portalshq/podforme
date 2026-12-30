@@ -478,8 +478,8 @@ export function sampleSwitcher(goalId, styleId) {
         ${switcherPreview(goal, style)}
       </div>
       <div class="switcher-footer">
-      <p>Coaching Style</p>
-        <div class="style-pills" role="tablist" aria-label="Coaching style">
+      <div class="style-pills" role="tablist" aria-label="Coaching style">
+        <p>Coaching Style</p>
           ${SWITCHER_STYLES.map(
             (s) => `<button type="button" role="tab" class="body style-pill" data-act="switch-style" data-value="${s.id}" aria-selected="${s.id === style}">${esc(s.label)}</button>`,
           ).join('')}
