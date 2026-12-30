@@ -20,7 +20,7 @@ import {
   setState,
 } from './store.mjs';
 import { LIBRARY_TOPIC_LIMIT, TOPICS, normalizeTimeZone, validateProfile, validateTopics } from './editorial.mjs';
-import { enhancePrompt, researchProgram, writeProgram } from './program.mjs';
+import { enhancePrompt, preparePreviewPlan, researchProgram, writeProgram } from './program.mjs';
 import { foundingFormatInstructions } from './instructions.mjs';
 import { narrate } from './narration.mjs';
 import { removeRecording } from './audio-storage.mjs';
@@ -37,6 +37,11 @@ export const generationAvailable = process.env.EDITORIAL_PROVIDER === 'vertex'
 const nextDue = db.prepare('SELECT due_at FROM episode_schedule ORDER BY due_at LIMIT 1');
 const dueSessions = db.prepare('SELECT session_id FROM episode_schedule WHERE due_at<=? ORDER BY due_at LIMIT 100');
 const setDue = db.prepare('INSERT OR REPLACE INTO episode_schedule(session_id,due_at) VALUES(?,?)');
+const markStage = db.prepare(`INSERT INTO generation_progress(id,stage,started) VALUES(?,?,?)
+  ON CONFLICT(id) DO UPDATE SET stage=excluded.stage,
+    started=CASE WHEN stage<>excluded.stage OR retry_at>0 THEN excluded.started ELSE started END,
+    attempts=CASE WHEN stage<>excluded.stage THEN 0 ELSE attempts END, retry_at=0`);
+const progressFor = db.prepare('SELECT * FROM generation_progress WHERE id=?');
 let timer;
 let scheduledAt;
 
@@ -221,7 +226,18 @@ async function contextFor(s, job, profile) {
   };
 }
 
-async function runJob(table, job) {
+export async function generationProgress(id) {
+  const progress = await progressFor.get(id);
+  return progress ? { stage: progress.stage, started: progress.started, retryAt: progress.retry_at } : null;
+}
+
+function retryable(error) {
+  return error?.status === 429 || error?.status >= 500 ||
+    ['AbortError', 'TimeoutError', 'TypeError', 'ZodError'].includes(error?.name) ||
+    /incomplete|needs more independent sources|needs more editorial work|did not match|recording ended early/i.test(error?.message || '');
+}
+
+async function runJob(table, job, singleStage = false) {
   const s = await session(job.session_id);
   if (!s) return;
   const preview = table === 'previews';
@@ -229,6 +245,10 @@ async function runJob(table, job) {
   const filepath = join(media, job.id + '.mp3');
   let stage = 'prepare';
   const saveContent = db.prepare(`UPDATE ${table} SET content=? WHERE id=? AND status='generating'`);
+  async function begin(next) {
+    stage = next;
+    await markStage.run(job.id, next, Date.now());
+  }
   async function checkpoint(data) {
     const updated = await saveContent.run(JSON.stringify(data), job.id);
     if (!updated.changes || (!preview && !await activeOrder(s.id))) throw Error('The job is no longer active.');
@@ -245,21 +265,28 @@ async function runJob(table, job) {
       content.context = context;
       await checkpoint(content);
     }
+    if (!content.plan && !content.script) {
+      await begin('enhance');
+      content.plan = preview ? preparePreviewPlan(profile) : await enhancePrompt(key, profile, context);
+      await checkpoint({ ...content, context });
+      if (singleStage && !preview) return true;
+    }
+    if (!content.research && !content.script) {
+      await begin('research');
+      content.research = await researchProgram(key, content.plan, context);
+      await checkpoint({ ...content, context });
+      if (singleStage) return true;
+    }
     if (!content.script) {
-      stage = 'enhance';
-      const plan = content.plan || (await enhancePrompt(key, profile, context));
-      await checkpoint({ plan, context });
-      stage = 'research';
-      const research = content.research || (await researchProgram(key, plan, context));
-      await checkpoint({ plan, research, context });
-      stage = 'write';
-      content = await writeProgram(key, plan, research, context);
+      await begin('write');
+      content = await writeProgram(key, content.plan, content.research, context);
       if (!preview) content.context = context;
       await checkpoint(content);
+      if (singleStage) return true;
     }
-    stage = 'narration';
+    await begin('narration');
     const duration = await narrate(key, content.script, filepath, preview ? null : profile.duration, job, context?.foundingVoice ? process.env.FOUNDING_VOICE_ID : undefined);
-    stage = 'persist';
+    await begin('persist');
     await transaction(async () => {
       if (!await session(s.id) || (!preview && !await activeOrder(s.id))) throw Error('The job is no longer active.');
       await db.prepare(`UPDATE ${table} SET status='ready',duration=?,error=NULL WHERE id=?`).run(duration, job.id);
@@ -286,6 +313,14 @@ async function runJob(table, job) {
     logGenerationFailure(preview ? 'preview' : 'episode', stage, error);
     await removeRecording(job.id, s.id).catch(() => console.error('Could not remove the failed recording.'));
     await rm(filepath, { force: true });
+    const progress = await progressFor.get(job.id);
+    if (progress && stage !== 'persist' && retryable(error) && progress.attempts < 2) {
+      const delay = 2000 * 4 ** progress.attempts;
+      await db.prepare('UPDATE generation_progress SET attempts=attempts+1,retry_at=? WHERE id=?')
+        .run(Date.now() + delay, job.id);
+      if (!process.env.VERCEL) setTimeout(() => void processQueue(), delay).unref();
+      return;
+    }
     await db.prepare(`UPDATE ${table} SET status='failed',error=? WHERE id=?`).run(
       'Your choices are saved. Try again to finish your show.',
       job.id,
@@ -300,23 +335,46 @@ async function runJob(table, job) {
   }
 }
 
-export async function processQueue() {
+export async function processQueue({ previewId, drain = false } = {}) {
   if (!generationAvailable) return;
   if (!process.env.VERCEL) await armScheduler();
   for (const table of ['previews', 'episodes']) {
+    if (previewId && table !== 'previews') continue;
     const rows = await db
       .prepare(`SELECT * FROM ${table} WHERE status='generating'
+        AND NOT EXISTS (SELECT 1 FROM generation_progress p WHERE p.id=${table}.id AND p.retry_at>?)
+        ${process.env.VERCEL ? `AND NOT EXISTS (SELECT 1 FROM generation_leases l WHERE l.id=${table}.id AND l.expires>?)` : ''}
+        ${previewId ? 'AND id=?' : ''}
         ${table === 'episodes' ? "AND (EXISTS (SELECT 1 FROM orders WHERE session_id=episodes.session_id AND status='active' AND expires>?) OR EXISTS (SELECT 1 FROM referral_claims WHERE recipient=episodes.session_id AND gift_until>?) OR EXISTS (SELECT 1 FROM gift_passes WHERE recipient=episodes.session_id AND status='redeemed' AND expires>?))" : ''}
         ORDER BY created LIMIT 3`)
-      .all(...(table === 'episodes' ? [Date.now(), Date.now(), Date.now()] : []));
+      .all(Date.now(), ...(process.env.VERCEL ? [Date.now()] : []), ...(previewId ? [previewId] : []),
+        ...(table === 'episodes' ? [Date.now(), Date.now(), Date.now()] : []));
     for (const job of rows) {
       if (running.size >= 3) return;
       if (running.has(job.id)) continue;
       if (table === 'episodes' && !await activeOrder(job.session_id)) continue;
       if (running.has(job.id) || running.size >= 3) continue;
-      if (process.env.VERCEL && !(await lease.run(job.id, Date.now() + 300000, Date.now())).changes) continue;
+      if (process.env.VERCEL && !(await lease.run(job.id, Date.now() + 310000, Date.now())).changes) continue;
+      const current = process.env.VERCEL
+        ? await db.prepare(`SELECT * FROM ${table} WHERE id=? AND status='generating'`).get(job.id)
+        : job;
+      if (!current) {
+        if (process.env.VERCEL) await db.prepare('DELETE FROM generation_leases WHERE id=?').run(job.id);
+        continue;
+      }
       running.add(job.id);
-      const work = runJob(table, job)
+      const work = (async () => {
+        const started = Date.now();
+        let next = current;
+        let more = await runJob(table, next, !!process.env.VERCEL);
+        // Scheduled work has no open browser to resume it. Continue
+        // checkpointed work while the function has time left.
+        while (process.env.VERCEL && (table === 'episodes' || drain) && more && Date.now() - started < 120000) {
+          next = await db.prepare(`SELECT * FROM ${table} WHERE id=? AND status='generating'`).get(job.id);
+          if (!next) break;
+          more = await runJob(table, next, true);
+        }
+      })()
         .finally(async () => {
           running.delete(job.id);
           if (process.env.VERCEL) await db.prepare('DELETE FROM generation_leases WHERE id=?').run(job.id);
@@ -337,6 +395,7 @@ export async function generatePreview(s, profile) {
     });
   if (prior) {
     await db.prepare("UPDATE previews SET status='generating',error=NULL WHERE id=?").run(prior.id);
+    await db.prepare('DELETE FROM generation_progress WHERE id=?').run(prior.id);
   } else {
     s = await setState(s, profile, 'generate');
     await db.prepare(
@@ -357,5 +416,5 @@ export async function schedule() {
     .all(Date.now(), Date.now())) {
     await transaction(async () => await enqueueEpisode(await session(item.session_id)));
   }
-  await processQueue();
+  await processQueue({ drain: true });
 }

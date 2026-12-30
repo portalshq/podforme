@@ -26,6 +26,10 @@ CREATE INDEX IF NOT EXISTS orders_by_email ON orders(email);
 CREATE INDEX IF NOT EXISTS orders_by_session ON orders(session_id,created);
 CREATE INDEX IF NOT EXISTS orders_by_expiry ON orders(status,expires);
 CREATE TABLE IF NOT EXISTS generation_leases(id TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS generation_progress(
+  id TEXT PRIMARY KEY, stage TEXT NOT NULL, started INTEGER NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS episode_schedule(
   session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
   due_at INTEGER NOT NULL

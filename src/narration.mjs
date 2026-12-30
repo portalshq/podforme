@@ -109,13 +109,25 @@ function checkDuration(duration, expectedMinutes) {
 async function narrateWithProvider(script, job, expectedMinutes, output, voiceId) {
   const directory = await mkdtemp(join(tmpdir(), 'podforme-audio-'));
   try {
-    const files = [];
-    for (const text of sections(script)) {
-      const { audio } = await provider.generateSpeech({ text, ...(voiceId ? { voiceId } : {}) });
-      const filename = files.length + '.mp3';
-      await writeFile(join(directory, filename), audio.bytes);
-      files.push('file ' + filename);
-    }
+    const parts = sections(script);
+    let next = 0;
+    let failure;
+    // Bound concurrent speech requests and retain their original order.
+    await Promise.all(Array.from({ length: Math.min(3, parts.length) }, async () => {
+      while (!failure && next < parts.length) {
+        const index = next++;
+        try {
+          const { audio } = await provider.generateSpeech({
+            text: parts[index], signal: AbortSignal.timeout(90000), ...(voiceId ? { voiceId } : {}),
+          });
+          await writeFile(join(directory, index + '.mp3'), audio.bytes);
+        } catch (error) {
+          failure ||= error;
+        }
+      }
+    }));
+    if (failure) throw failure;
+    const files = parts.map((_, index) => 'file ' + index + '.mp3');
     await writeFile(join(directory, 'parts.txt'), files.join('\n'));
     await run(process.env.FFMPEG_PATH || 'ffmpeg', [
       '-nostdin', '-loglevel', 'error', '-f', 'concat', '-safe', '1', '-i', 'parts.txt',

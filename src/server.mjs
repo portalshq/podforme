@@ -45,7 +45,7 @@ import {
   cancellationFor,
   refreshCancellation,
 } from './billing.mjs';
-import { generatePreview, generationAvailable, libraryFor, processQueue, schedule, showTopics, updateShowTopics } from './jobs.mjs';
+import { generatePreview, generationAvailable, generationProgress, libraryFor, processQueue, schedule, showTopics, updateShowTopics } from './jobs.mjs';
 import { authenticate, authenticated, logout, requestCode } from './login.mjs';
 import { saveCancellationNote, saveCancellationReason } from './cancellation.mjs';
 
@@ -175,14 +175,20 @@ async function sessionView(s, account) {
     }
     const status = legacy ? 'failed' : pv.status;
     const ready = status === 'ready';
+    const progress = status === 'generating' ? await generationProgress(pv.id) : null;
+    const nextStage = content.script ? 'narration' : content.research ? 'write' : content.plan ? 'research' : 'enhance';
     preview = {
       id: pv.id,
       status,
       duration: ready ? pv.duration : null,
-      stage: content.script ? 2 : content.plan ? 1 : 0,
+      generation: ready ? null : {
+        stage: progress?.stage || nextStage,
+        started: progress?.started || Date.parse(pv.created),
+        retryAt: progress?.retryAt || 0,
+      },
       error: legacy ? 'Create a new recording with your saved choices.' : pv.error,
       content: ready ? publicShow(content) : null,
-      sources: status === 'failed' ? [] : await resolvePublicSources(content),
+      sources: ready ? await resolvePublicSources(content) : [],
       audio: ready ? '/api/audio/' + pv.id : null,
     };
     if (!ready) step = 'generate';
@@ -485,6 +491,10 @@ export async function handleRequest(req, res) {
       }
       if (path === '/api/session' && req.method === 'GET') {
         if (account && enabled) await bindDevice(account.id, verifiedDevice(cookies.pf_device));
+        if (process.env.VERCEL) {
+          const preview = await currentPreview(s);
+          if (preview?.status === 'generating') await processQueue({ previewId: preview.id });
+        }
         return json(res, 200, await sessionView(s, account));
       }
       if (path === '/api/taste-test' && req.method === 'POST') {
@@ -798,6 +808,10 @@ export async function handleRequest(req, res) {
         await transaction(async () => {
           if (await orderFor(s.id) || await activeOrder(s.id))
             throw Object.assign(Error('Manage your subscription before deleting this account.'), { status: 409 });
+          for (const preview of pvs) {
+            await db.prepare('DELETE FROM generation_progress WHERE id=?').run(preview.id);
+            await db.prepare('DELETE FROM generation_leases WHERE id=?').run(preview.id);
+          }
           for (const tbl of ['events', 'previews'])
             await db.prepare('DELETE FROM ' + tbl + ' WHERE session_id=?').run(s.id);
           if (await db.prepare("SELECT 1 FROM sqlite_master WHERE name='leads'").get())

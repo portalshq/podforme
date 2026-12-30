@@ -10,6 +10,7 @@
       "excludeFiles": "{data/**,data/.*,node_modules/vite/**,node_modules/rolldown/**,node_modules/@rolldown/**,node_modules/lightningcss/**,node_modules/lightningcss-*/**,node_modules/postcss/**,node_modules/picomatch/**,node_modules/tinyglobby/**,node_modules/fdir/**}"
     },
     "api/index.mjs": {
+      "maxDuration": 300,
       "includeFiles": "node_modules/@{ffmpeg,ffprobe}-installer/linux-x64/{ffmpeg,ffprobe,package.json}",
       "excludeFiles": "{data/**,data/.*,node_modules/vite/**,node_modules/rolldown/**,node_modules/@rolldown/**,node_modules/lightningcss/**,node_modules/lightningcss-*/**,node_modules/postcss/**,node_modules/picomatch/**,node_modules/tinyglobby/**,node_modules/fdir/**}"
     }

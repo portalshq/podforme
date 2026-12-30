@@ -122,14 +122,29 @@ const googleToken = vertex ? googleCloudTokenProvider() : null;
 
 const defaultVertexModel = 'gemini-3.8-flash';
 
+async function tokenWithin(signal) {
+  signal.throwIfAborted();
+  let onAbort;
+  try {
+    const aborted = new Promise((_, reject) => {
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    return await Promise.race([googleToken(), aborted]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
 async function vertexResponse(system, input, options, model = process.env.VERTEX_MODEL || defaultVertexModel) {
   const project = process.env.GOOGLE_CLOUD_PROJECT;
+  const signal = options.signal ?? AbortSignal.timeout(120000);
   const url = 'https://aiplatform.googleapis.com/v1/projects/' + project +
     '/locations/global/publishers/google/models/' + model + ':generateContent';
-  const result = await serviceFetch('google-cloud', 'editorial.' + (options.research ? 'research' : options.schema ? 'write' : 'enhance'), url, {
+  const result = await serviceFetch('google-cloud', 'editorial.' + options.name, url, {
     method: 'POST',
     headers: {
-      authorization: 'Bearer ' + await googleToken(),
+      authorization: 'Bearer ' + await tokenWithin(signal),
       'x-goog-user-project': project,
       'content-type': 'application/json',
     },
@@ -148,7 +163,7 @@ async function vertexResponse(system, input, options, model = process.env.VERTEX
         } : {}),
       },
     }),
-    signal: options.signal ?? AbortSignal.timeout(120000),
+    signal,
   });
   if (result.status === 404 && model !== defaultVertexModel)
     return vertexResponse(system, input, options, defaultVertexModel);
@@ -169,7 +184,7 @@ async function vertexResponse(system, input, options, model = process.env.VERTEX
 }
 
 async function response(key, name, system, input, options = {}) {
-  if (vertex) return vertexResponse(system, input, options);
+  if (vertex) return vertexResponse(system, input, { ...options, name });
   const request = await serviceFetch('openai', 'editorial.' + name, 'https://api.openai.com/v1/responses', {
     method: 'POST',
     headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
@@ -288,6 +303,19 @@ export async function enhancePrompt(key, planProfile, context) {
   );
   if (brief.length < 240 || brief.length > 5000) throw Error('The editorial brief was incomplete.');
   return { brief, listener };
+}
+
+// A preview has a fixed assignment. Build its brief locally so the listener
+// can start research without waiting for an additional model request.
+export function preparePreviewPlan(profile) {
+  const listener = describe(profile);
+  const { listenerName, ...researchPreferences } = listener;
+  return {
+    listener,
+    brief: `Create a named daily coaching show with a distinctive premise, five distinct episode ideas and a playable opening to the first episode.
+Connect the selected interests to the listener's focus question and chosen formats. Find a concrete example, a counterpoint and a practical payoff. Respect the preferred depth, style and listening time. Seek credible primary sources and independent checks. Avoid invented facts and generic titles.
+Preferences: ${JSON.stringify(researchPreferences)}`,
+  };
 }
 
 export async function researchProgram(key, plan, context) {

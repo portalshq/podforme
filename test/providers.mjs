@@ -108,7 +108,7 @@ globalThis.fetch = async (url, options) => {
   if (input.text?.format.name === 'taste_test') {
     assert.deepEqual(data.interests, episode.topics);
     assert.ok(data.focusPrompt.includes('sales lead'));
-    assert.equal(data.style, 'First-principles');
+    assert.equal(data.style, 'Analytical');
     assert.equal(data.listenerName, undefined);
     assert.equal(data.email, undefined);
     assert.equal(data.alertPhone, undefined);
@@ -121,7 +121,7 @@ globalThis.fetch = async (url, options) => {
     text = JSON.stringify({ concepts: tasteIdeas });
     appendFileSync(join(dir, 'calls'), 'taste\n');
   } else if (input.tools) {
-    assert.equal(data.brief, notes);
+    assert.ok(data.brief === notes || data.brief.startsWith('Create a named daily coaching show'));
     output.push({ type: 'web_search_call', status: 'completed' });
     annotations.push(
       { type: 'url_citation', title: 'Source A', url: 'https://example.org/a' },
@@ -131,7 +131,7 @@ globalThis.fetch = async (url, options) => {
     text = 'Research notes for the test program.';
     appendFileSync(join(dir, 'calls'), 'research\n');
   } else if (input.text) {
-    assert.equal(data.brief, notes);
+    assert.ok(data.brief === notes || data.brief.startsWith('Create a named daily coaching show'));
     assert.equal(data.research.sources.length, 3);
     const words = data.context ? data.listener.minutes * 148 : 140;
     const generated = {

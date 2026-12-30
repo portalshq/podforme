@@ -1,4 +1,5 @@
 import { formatMoney, planCards, planTerms, planPrices } from './pricing.js';
+import { GENERATION_STAGES, generationEstimate, etaLabel } from './generation-progress.js';
 import { launchSamples } from './launch-samples.js';
 import {
   artwork,
@@ -78,8 +79,8 @@ let topicDraft;
 let selectedEpisode;
 let loginEmail;
 let testCode;
-let generationStart;
-let generationStep = 0;
+let generationTimer;
+let generationPercent = 90;
 let adMode = false;
 let switcherGoal = 'decide';
 let switcherStyle = 'clear';
@@ -273,7 +274,7 @@ function landing() {
 function stepProgress() {
   return `<div class="step-progress">
     <div class="body progress-label"><span></span><span></span></div>
-    <div class="progress-track" role="progressbar" aria-label="Show setup" aria-valuemin="0" aria-valuemax="${PROGRESS_STEPS.length}"><span></span></div>
+    <div class="progress-track" role="progressbar" aria-label="Show setup" aria-valuemin="0" aria-valuemax="100"><span></span></div>
   </div>`;
 }
 
@@ -306,18 +307,24 @@ function frame(content, bottom = '', intro = '') {
 function updateProgress() {
   const total = PROGRESS_STEPS.length;
   let step = PROGRESS_STEPS.indexOf(screen) + 1;
-  let ratio = step / total;
-  if (['generate', 'checkout', 'results'].includes(screen)) {
-    step = total;
-    ratio = 1;
+  let percent = Math.round(90 * step / total);
+  if (screen === 'generate') {
+    step = total + 1;
+    const generation = state.preview?.generation;
+    const estimate = generationEstimate(generation?.stage, generation?.started || Date.now());
+    generationPercent = Math.max(generationPercent, estimate.percent);
+    percent = state.preview?.status === 'ready' ? 100 : generationPercent;
+  } else if (['checkout', 'results', 'activation'].includes(screen)) {
+    step = total + 2;
+    percent = 100;
   }
   if (step < 1) return;
   const progress = app.querySelector('.progress-track');
   if (!progress) return;
-  progress.setAttribute('aria-valuenow', step);
-  progress.firstElementChild.style.transform = `scaleX(${ratio})`;
-  app.querySelector('.progress-label span').textContent = `Step ${step} of ${total}`;
-  app.querySelector('.progress-label span:last-child').textContent = `${Math.round(ratio * 100)}% complete`;
+  progress.setAttribute('aria-valuenow', percent);
+  progress.firstElementChild.style.transform = `scaleX(${percent / 100})`;
+  app.querySelector('.progress-label span').textContent = `Step ${step} of ${total + 2}`;
+  app.querySelector('.progress-label span:last-child').textContent = `${percent}% complete`;
 }
 
 function showError(message, scope = app) {
@@ -729,6 +736,7 @@ function emailStep() {
     `<h1 class="heading">Your first three coaching sessions</h1>
     <ol class="body episode-outline">${episodeOutline().map(title => '<li>' + esc(title) + '</li>').join('')}</ol>
     <h2 class="heading">Save your coaching plan</h2>
+    <p class="body meta">Estimated time to create and record your preview is about 2–3 minutes.</p>
     <p class="body">Lock in your first three sessions and open Session 1 right here${state.previewEmail ? ' (we\'ll email you a backup link)' : ''}.</p>
     <section class="primary-card email-card">
       <div class="field">
@@ -745,17 +753,6 @@ function emailStep() {
   );
 }
 
-function generationStages() {
-  const picks = selectedTopics();
-  const topicSummary = picks.map((t) => t.label).join(', ');
-  const styleLabel = STYLES.find((s) => s.id === profile.style)?.label.toLowerCase() || 'direct & tactical';
-  return [
-    `Mapping your blind spots in ${topicSummary}`,
-    'Structuring Session 1 around your focus prompt',
-    `Calibrating ${styleLabel} coaching & ${profile.duration}-minute drill`,
-  ];
-}
-
 function generate() {
   if (state.preview?.status === 'failed') {
     frame(
@@ -765,42 +762,37 @@ function generate() {
     );
     return;
   }
-  generationStart = performance.now();
-  generationStep = 0;
-  const stages = generationStages();
+  generationPercent = 90;
   frame(`<div class="generation-stage">
     <h1 class="heading">Designing your 2027 coaching syllabus…</h1>
     <p class="body">Tailoring Session 1 to your goals and focus prompt.</p>
     ${profile.focusPrompt ? `<p class="body meta generation-echo">“${esc(profile.focusPrompt)}”</p>` : ''}
+    <p class="body meta generation-eta" role="status"></p>
     <div class="primary-card generation-list body" role="status">
-      ${stages.map((label) => `<div><span class="marker" aria-hidden="true"></span><span>${esc(label)}</span></div>`).join('')}
+      ${GENERATION_STAGES.map(({ label }) => `<div><span class="marker" aria-hidden="true"></span><span>${esc(label)}</span></div>`).join('')}
     </div>
     <div class="research-sources">${sourceList(state.preview?.sources, 'Primary research sources')}</div>
   </div>`);
   updateGeneration();
+  if (screen !== 'generate') return;
+  generationTimer = setInterval(updateGeneration, 1000);
+  pollTimer = setTimeout(refreshPreview, 2000);
 }
 
 function updateGeneration() {
-  const elapsed = performance.now() - generationStart;
-  const stageMs = 1800;
-  const actual = state.preview?.status === 'ready' ? 3 : state.preview?.stage ?? 0;
-
-  if (actual > generationStep && elapsed >= stageMs) {
-    generationStep++;
-    generationStart = performance.now();
-  }
-  if (generationStep >= 3) {
-    return navigate('checkout', true);
-  }
+  if (state.preview?.status === 'ready') return navigate('checkout', true);
+  const generation = state.preview?.generation;
+  const estimate = generationEstimate(generation?.stage, generation?.started || Date.now());
+  const eta = app.querySelector('.generation-eta');
+  const label = generation?.retryAt > Date.now()
+    ? 'Retrying your saved generation shortly…'
+    : etaLabel(estimate.remaining);
+  if (eta && eta.textContent !== label) eta.textContent = label;
   app.querySelectorAll('.generation-list > div').forEach((row, index) => {
-    const status = index < generationStep ? 'done' : index === generationStep ? 'working' : 'waiting';
+    const status = index < estimate.index ? 'done' : index === estimate.index ? 'working' : 'waiting';
     if (row.dataset.status !== status) row.dataset.status = status;
   });
-  if (actual > generationStep) {
-    pollTimer = setTimeout(updateGeneration, Math.max(120, stageMs - (performance.now() - generationStart)));
-  } else {
-    pollTimer = setTimeout(refreshPreview, 1000);
-  }
+  updateProgress();
 }
 
 function previewEpisode() {
@@ -1373,6 +1365,7 @@ function showGoals() {
 function navigate(next, replace = false) {
   cancelTaste?.();
   clearTimeout(pollTimer);
+  clearInterval(generationTimer);
   topicDraft = undefined;
   if (next === 'landing') next = firstStep;
   if (next === 'results') next = 'checkout';
@@ -1438,6 +1431,7 @@ async function refreshPreview() {
     if (next.preview?.status === 'failed' || !next.preview) return navigate(state.step, true);
     showError('');
     updateGeneration();
+    if (screen === 'generate') pollTimer = setTimeout(refreshPreview, 2000);
   } catch {
     if (screen !== 'generate') return;
     showError('Connection interrupted. Checking again shortly…');

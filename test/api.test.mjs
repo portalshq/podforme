@@ -130,7 +130,7 @@ test(
       const generateIdeas = () => j('/api/taste-test', { revision: s.revision });
       const [{ conceptOptions }, concurrent] = await Promise.all([generateIdeas(), generateIdeas()]);
       assert.equal(conceptOptions.length, 4);
-      assert.ok(conceptOptions.some(idea => idea.cover === 'circuit'));
+      assert.ok(conceptOptions.some(idea => idea.cover === 'circuit'), logs);
       assert.deepEqual(concurrent.conceptOptions, conceptOptions);
       assert.deepEqual((await j('/api/session')).conceptOptions, conceptOptions);
       const ids = conceptOptions.map(idea => idea.id);
@@ -211,7 +211,7 @@ test(
       assert.deepEqual(s.preview.sources, sources);
       assert.equal(s.preview.content.name, 'The Working Draft');
       assert.equal(s.preview.content.cover, 'staircase');
-      assert.equal(await readFile(join(dir, 'calls'), 'utf8'), 'taste\ntaste\nenhance\nresearch\nwrite\nvoice\n');
+      assert.equal(await readFile(join(dir, 'calls'), 'utf8'), 'taste\ntaste\nresearch\nwrite\nvoice\n');
       assert.equal(s.preview.id, id);
       let audio = await req(s.preview.audio, undefined, { headers: { range: 'bytes=0-99' } });
       assert.equal(audio.status, 206);
