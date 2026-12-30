@@ -130,6 +130,7 @@ test(
       const generateIdeas = () => j('/api/taste-test', { revision: s.revision });
       const [{ conceptOptions }, concurrent] = await Promise.all([generateIdeas(), generateIdeas()]);
       assert.equal(conceptOptions.length, 4);
+      assert.ok(conceptOptions.some(idea => idea.cover === 'circuit'));
       assert.deepEqual(concurrent.conceptOptions, conceptOptions);
       assert.deepEqual((await j('/api/session')).conceptOptions, conceptOptions);
       const ids = conceptOptions.map(idea => idea.id);
@@ -202,12 +203,14 @@ test(
       assert.ok(s.preview.duration > 30);
       assert.equal(s.preview.content.episodes.length, 5);
       assert.equal(s.preview.content.script, undefined);
+      assert.ok(s.preview.content.actionPrompt.includes('prospects'));
       const sources = [
         { title: 'Source A', url: 'https://example.org/a' },
         { title: 'Source B', url: 'https://example.org/b' },
       ];
       assert.deepEqual(s.preview.sources, sources);
       assert.equal(s.preview.content.name, 'The Working Draft');
+      assert.equal(s.preview.content.cover, 'staircase');
       assert.equal(await readFile(join(dir, 'calls'), 'utf8'), 'taste\ntaste\nenhance\nresearch\nwrite\nvoice\n');
       assert.equal(s.preview.id, id);
       let audio = await req(s.preview.audio, undefined, { headers: { range: 'bytes=0-99' } });
@@ -278,6 +281,7 @@ test(
       }
       const ep = s.library.episodes[0];
       assert.equal(ep.status, 'ready', logs + ' ' + (await readFile(join(dir, 'calls'), 'utf8')));
+      assert.ok(ep.actionPrompt.includes('prospects'));
       assert.deepEqual(ep.sources, sources);
       assert.equal((await fetch(base + ep.audio)).status, 404);
       assert.equal((await req(ep.audio)).status, 200);
@@ -289,6 +293,17 @@ test(
       assert.equal(saved.feedback, 'more');
       assert.equal(saved.saved, true);
       const db = openDatabase();
+      const { launchTotals, launchSources } = await import('../src/launch-totals.mjs');
+      const [source] = await launchSources(db);
+      assert.equal(source.source, 'test_campaign');
+      assert.equal(source.annual_buyers, 1);
+      assert.equal(source.collected_after_refunds_cents, 12000);
+      assert.deepEqual(await launchTotals(db), {
+        target_cents: 50000,
+        collected_after_refunds_cents: 12000,
+        annual_buyers: 1,
+        remaining_cents: 38000,
+      });
       const update = { topics: ['history', 'music', 'film', 'books'], version: 0 };
       await j('/api/topics', update, 400);
       const addEpisode = db.prepare(

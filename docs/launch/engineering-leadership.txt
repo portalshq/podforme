@@ -1,0 +1,23 @@
+When your team leaves a meeting without a decision, ask what kind of decision the room thought it was making. The answer can show you how to lead the next conversation.
+
+Gregor Ojstersek writes about adapting your leadership style to the situation in Engineering Leadership. Atlassian's decision guide separates the person who drives a decision from the person who approves it. Here is a fictional example that puts those ideas to work.
+
+Your team needs to decide whether to ship a reporting dashboard on Thursday. A customer wants an export. Engineering estimates three days of work. Support can prepare a file manually for the customer's Monday board meeting.
+
+The first meeting runs for thirty minutes. Everyone offers a view. Nobody knows whether they have permission to move the release date. You schedule another meeting.
+
+Before the next one, write down the decision in a single sentence. Should we release Thursday and add the export next week? Name the person who can approve that choice. Ask them whether the question and deadline are clear.
+
+Now take responsibility for collecting the facts. Ask sales when the customer actually needs the file. Ask engineering for the estimate and its uncertainty. Ask support whether they have the access needed to prepare a file manually.
+
+Suppose the customer needs the file Monday and support can prepare it Friday. Your recommendation is to ship Thursday, check access on Wednesday and have support deliver the file Friday. The approver can review the tradeoff in writing.
+
+There are circumstances where you should convene the group. If the proposed workaround creates a privacy issue, you need the right reviewers involved. If the estimate has a wide range, the people doing the work may need to explore it together. Specify the question you need answered before you send the invitation.
+
+Consider how much direction the team needs. An experienced group with a clear decision owner might benefit from space to propose options. A new group facing a deadline might need you to name the owner and set a time for the call. Check whether people understand their role before deciding how much to intervene.
+
+The risk of acting quickly is that a quieter contributor may know something important. Send the recommendation to the people closest to the work and ask what fact could change it. Give them a clear time to respond. If a critical fact is missing, the approver should know that before making the call.
+
+Try this with one unresolved item from your next meeting agenda. Write the options, the decision owner, the deadline and the one fact that could change the answer. Ask the person closest to that fact for their input. Send the owner the options and a recommendation.
+
+At the next meeting, notice whether the team understands what was decided and who will act. If they do, you have a useful pattern to repeat. If they do not, ask where the handoff broke down and adjust the next decision accordingly.

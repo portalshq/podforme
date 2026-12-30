@@ -108,13 +108,13 @@ globalThis.fetch = async (url, options) => {
   if (input.text?.format.name === 'taste_test') {
     assert.deepEqual(data.interests, episode.topics);
     assert.ok(data.focusPrompt.includes('sales lead'));
-    assert.equal(data.style, 'Analytical');
+    assert.equal(data.style, 'First-principles');
     assert.equal(data.listenerName, undefined);
     assert.equal(data.email, undefined);
     assert.equal(data.alertPhone, undefined);
     tasteIdeas = [
       ['Case study', 'A founder’s first sales hire', 'Follow a team as it hands over its first customer conversation.', 'facade'],
-      ['Experiment', 'Can a model qualify a lead?', 'Compare a model’s shortlist with the founder’s actual sales calls.', 'sphere'],
+      ['Experiment', 'Can a model qualify a lead?', 'Compare a model’s shortlist with the founder’s actual sales calls.', 'circuit'],
       ['Debate', 'Who should own the pitch?', 'Hear both sides of the choice between hiring and staying hands-on.', 'prism'],
       ['Workshop', 'Build your first sales scorecard', 'Use the last five calls to decide what to measure before hiring.', 'book'],
     ].map(([format, title, description, cover]) => ({ format, title, description, cover }));
@@ -134,7 +134,12 @@ globalThis.fetch = async (url, options) => {
     assert.equal(data.brief, notes);
     assert.equal(data.research.sources.length, 3);
     const words = data.context ? data.listener.minutes * 148 : 140;
-    const generated = { description, script: script.repeat(Math.round(words / 19)), evidence: [1, 2] };
+    const generated = {
+      description,
+      actionPrompt: 'Ask two recent prospects which objection nearly killed the deal before discounting.',
+      script: script.repeat(Math.round(words / 19)),
+      evidence: [1, 2],
+    };
     text = JSON.stringify(
       data.context
         ? {
@@ -144,7 +149,7 @@ globalThis.fetch = async (url, options) => {
         : {
             ...generated,
             name: 'The Working Draft',
-            cover: 'prism',
+            cover: 'staircase',
             episodes: [
               episode,
               ...[

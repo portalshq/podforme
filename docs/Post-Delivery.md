@@ -10,8 +10,10 @@ Redact path tokens and referral query parameters in access logs. Disable email l
 
 Set `LIFECYCLE_EMAILS=1` with `APP_ORIGIN`, `RESEND_API_KEY` and `RESEND_FROM` to enable the lifecycle
 queue and sharing. The production systemd service enables this setting. The Node server checks configuration on production
-startup and resumes pending jobs after restart. The mobile test launcher and Vercel functions disable
-these tasks. The app polls the queue at least once per minute while running. Inspect `mail_queue`, `advocacy_rewards` and `advocacy_mail` for
+startup and resumes pending jobs after restart. The mobile test launcher disables these tasks.
+The persistent server polls the queue at least once per minute. On Vercel, the private launch schedule
+processes due tasks every 15 minutes when the production launch flag and Turso are configured.
+Inspect `mail_queue`, `advocacy_rewards` and `advocacy_mail` for
 pending or failed work. Provider failures are retried with backoff. Reward and email requests use stable
 idempotency keys. Monitor the queues and reconcile Stripe balance transactions before manually retrying old
 failures beyond the provider's idempotency retention period.

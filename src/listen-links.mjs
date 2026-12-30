@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import { activeOrder, currentPreview, db, hash, media, orderFor, record, session, transaction } from './store.mjs';
+import { activeOrder, currentPreview, db, hash, media, orderFor, publicSources, record, session, transaction } from './store.mjs';
 import { getLink, day, escape, markOpened, redeemGift, rateEpisode, enabled } from './lifecycle.mjs';
 import { enqueueEpisode, processQueue } from './jobs.mjs';
 import { newDevice, verifiedDevice } from './advocacy.mjs';
-import { manageBilling } from './billing.mjs';
+import { manageBilling, offer } from './billing.mjs';
 
 const origin = process.env.APP_ORIGIN ? new URL(process.env.APP_ORIGIN).origin : '';
 const page = (res, title, content, meta = '') => {
@@ -38,9 +38,12 @@ async function feed(req, res, s, path, episodeId, audio) {
   }
   const show = JSON.parse((await currentPreview(s)).content);
   const items = episodes.map(ep => {
-    const { title, description } = JSON.parse(ep.content);
+    const content = JSON.parse(ep.content);
+    const { title, description } = content;
+    const sources = publicSources(content).slice(0, 4).map(source => source.title + ' ' + source.url);
+    const notes = [description, content.actionPrompt, ...sources].filter(Boolean).join('\n\n');
     const size = ep.size ?? statSync(join(media, ep.id + '.mp3')).size;
-    return `<item><title>${escape(title)}</title><description>${escape(description)}</description>
+    return `<item><title>${escape(title)}</title><description>${escape(notes)}</description>
       <guid isPermaLink="false">${ep.id}</guid><pubDate>${new Date(ep.created).toUTCString()}</pubDate>
       <enclosure url="${origin + path + '/' + ep.id}" length="${size}" type="audio/mpeg"/>
       <itunes:duration>${Math.round(ep.duration)}</itunes:duration></item>`;
@@ -92,17 +95,30 @@ export async function handleLink(req, res, path, cookie, audio) {
     return card(req, res, await db.prepare('SELECT * FROM learning_cards WHERE code=? AND published=1').get(token), null, part);
   }
   const link = await getLink(token);
-  if (!link || (!enabled && link.kind !== 'preview')) return missing(res);
+  if (!link || (!enabled && !['preview', 'preview-offer'].includes(link.kind))) return missing(res);
   const s = await session(link.session_id);
+  if (!s) return missing(res);
   const order = await activeOrder(s.id);
   const { kind } = link;
-  if (kind === 'preview') {
-    if (req.method === 'POST') return missing(res);
+  if (kind === 'preview' || kind === 'preview-offer') {
     const preview = await db.prepare("SELECT * FROM previews WHERE id=? AND session_id=? AND status='ready'").get(link.episode, s.id);
     if (!preview) return missing(res);
-    if (part === 'audio') return audio(req, res, preview, s.id);
+    if (part === 'audio' && req.method !== 'POST') return audio(req, res, preview, s.id);
     if (part) return missing(res);
-    return page(res, 'Your free preview', '<audio controls src="/listen/' + token + '/audio"></audio>');
+    const canResume = kind === 'preview-offer' && offer.available && s.step === 'checkout' &&
+      !order && !(await orderFor(s.id))?.subscription && (await currentPreview(s))?.id === preview.id;
+    if (req.method === 'POST') {
+      if (!canResume || req.headers.origin !== origin) return missing(res);
+      if (/(?:^|;\s*)pf_login=/.test(req.headers.cookie || '')) {
+        return page(res, 'Open your saved show', '<p>Use a private window to keep your current account signed in.</p>');
+      }
+      res.setHeader('Set-Cookie', cookie('pf_session', s.id));
+      return redirect(res, '/offer');
+    }
+    const action = canResume
+      ? '<form method="post"><p>Annual plan · $' + offer.annual_cents / 100 + ' per year</p><button>Review my show and plans</button></form>'
+      : order ? '<p><a href="/login">Sign in to listen</a></p>' : '';
+    return page(res, 'Your free preview', '<audio controls src="/listen/' + token + '/audio"></audio>' + action);
   }
   if (kind === 'feed' && order && req.method !== 'POST') return feed(req, res, s, '/listen/' + token, part, audio);
   if (kind === 'share' && order)

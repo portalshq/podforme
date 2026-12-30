@@ -11,12 +11,15 @@ export const esc = (value) =>
       })[char],
   );
 
+const coverDirectory = '/media/cover-batches/google-8374487350121594880';
 const art = {
   ahead: 'rail',
   career: 'facade',
   learn: 'ridge',
+  habits: 'observatory',
   explore: 'observatory',
   decide: 'prism',
+  commute: 'silk',
   inspire: 'silk',
   lesson: 'book',
   briefing: 'orbit',
@@ -36,22 +39,22 @@ const art = {
 };
 export function artwork(key, cls = 'cover') {
   const image = art[key] || key;
-  return `<img class="${cls}" alt="" src="/media/covers/${esc(image)}.webp" width="305" height="305">`;
+  return `<img class="${cls}" alt="" src="${coverDirectory}/${esc(image)}.webp" width="305" height="305">`;
 }
 
 import { SAMPLE_SHOWS } from './sample-shows.js';
 
 export const SWITCHER_GOALS = [
-  { id: 'decide', label: 'Make better decisions' },
-  { id: 'learn', label: 'Learn and master a skill' },
-  { id: 'ahead', label: 'Stay informed' },
+  { id: 'decide', label: 'Sharpen your decision-making' },
+  { id: 'learn', label: 'Master a new skill in 10 minutes a day' },
+  { id: 'ahead', label: 'Get a daily edge in your field' },
 ];
 
 export const SWITCHER_STYLES = [
-  { id: 'clear', label: 'Clear and concise' },
-  { id: 'story', label: 'Story-driven' },
-  { id: 'analytical', label: 'Analytical' },
-  { id: 'conversational', label: 'Conversational' },
+  { id: 'clear', label: 'Direct & tactical' },
+  { id: 'story', label: 'Case-driven' },
+  { id: 'analytical', label: 'First-principles' },
+  { id: 'conversational', label: 'Candid mentor' },
 ];
 
 const legacySampleMatrix = {
@@ -207,83 +210,93 @@ const legacySampleMatrix = {
       audio: '/media/railway-time.mp3',
     },
   },
-  explore: {
+  habits: {
     clear: {
-      showName: 'A Closer Look',
-      title: 'What a train station reveals about a city’s history',
-      topics: ['Architecture', 'Travel'],
+      showName: 'Compound Practice',
+      title: 'Why cue placement beats willpower every morning',
+      topics: ['Learning how to learn', 'Psychology'],
       cover: 'observatory',
       duration: 5,
-      whyItFits: 'Hands you one sharp lens that makes everyday places immediately more interesting.',
+      whyItFits: 'Turns behavior design into a five-minute environment check you can run before tonight.',
+      actionPrompt: 'Attach one 5-minute drill to an anchor habit you already never miss tomorrow morning.',
       audio: '/media/railway-time.mp3',
     },
     story: {
-      showName: 'Hidden Mechanics',
-      title: 'How an octopus changes color in a fraction of a second',
-      topics: ['Biology', 'Nature'],
-      cover: 'eclipse',
-      duration: 10,
-      whyItFits: 'Pulls you into a surprising natural mystery with cinematic detail.',
+      showName: 'Compound Practice',
+      title: 'How a pianist rebuilt consistency in 6-minute blocks',
+      topics: ['Creativity', 'Psychology'],
+      cover: 'ridge',
+      duration: 5,
+      whyItFits: 'Shows why shrinking the minimum rep protects streaks when schedules blow up.',
+      actionPrompt: 'Define your 5-minute “minimum viable session” so busy days never break the chain.',
       audio: '/media/editorial-sample.mp3',
     },
     analytical: {
-      showName: 'Systems of Wonder',
-      title: 'Why two blocks in the same city feel worlds apart',
-      topics: ['Climate', 'Architecture'],
+      showName: 'Compound Practice',
+      title: 'The friction curve behind dropped habits',
+      topics: ['Psychology', 'Critical thinking'],
       cover: 'prism',
       duration: 10,
-      whyItFits: 'Connects urban physics, data, and design into one coherent explanation.',
+      whyItFits: 'Separates motivation myths from setup friction so execution becomes automatic.',
+      actionPrompt: 'Remove one extra click or step between waking up and starting your daily practice.',
       audio: '/media/railway-time.mp3',
     },
     conversational: {
-      showName: 'Curious Company',
-      title: 'What a grocery receipt tells us about 100 years ago',
-      topics: ['History', 'Economics'],
+      showName: 'Compound Practice',
+      title: 'What actually gets you back on track after a missed day',
+      topics: ['Health', 'Learning how to learn'],
       cover: 'book',
-      duration: 10,
-      whyItFits: 'Explores unexpected rabbit holes with warmth and zero pretension.',
+      duration: 5,
+      whyItFits: 'Coaches you past the all-or-nothing trap with a pragmatic reset rule.',
+      actionPrompt: 'Use the “never miss twice” rule: lock in tomorrow’s five-minute cue right now.',
       audio: '/media/editorial-sample.mp3',
     },
   },
-  inspire: {
+  commute: {
     clear: {
-      showName: 'Spark & Frame',
-      title: 'What changes when a photographer takes one step back',
-      topics: ['Photography', 'Design'],
+      showName: 'Commute Rep',
+      title: 'One negotiation question that flips deadlocked calls',
+      topics: ['Negotiation', 'Communication'],
       cover: 'silk',
       duration: 5,
-      whyItFits: 'Delivers one memorable creative shift in the time it takes to brew coffee.',
+      whyItFits: 'Turns a five-minute walk into one crisp question you can use in your next meeting.',
+      actionPrompt: 'Test “What would need to be true for this to feel like a clear win for your team?” on your next call.',
       audio: '/media/editorial-sample.mp3',
     },
     story: {
-      showName: 'The Story Behind It',
-      title: 'How an editor changed a film scene without touching a word',
-      topics: ['Film', 'Storytelling'],
+      showName: 'Commute Rep',
+      title: 'How an editor rescued a stalled pitch on a train ride',
+      topics: ['Writing', 'Leadership'],
       cover: 'poppy',
       duration: 10,
-      whyItFits: 'Lets a rich creative story unfold with tension, craft, and an earned payoff.',
+      whyItFits: 'Gives you a concrete narrative template to rehearse mentally while walking.',
+      actionPrompt: 'Use the 20-second commute recap: state the decision, the constraint, and the next step aloud.',
       audio: '/media/railway-time.mp3',
     },
     analytical: {
-      showName: 'Anatomy of Taste',
-      title: 'Why a single rest changes the rhythm of a whole phrase',
-      topics: ['Music', 'Creativity'],
+      showName: 'Commute Rep',
+      title: 'Why spaced audio drills outlast passive courses',
+      topics: ['Learning how to learn', 'Critical thinking'],
       cover: 'crystal',
       duration: 10,
-      whyItFits: 'Shows the hidden architecture behind art and performances that stay with you.',
+      whyItFits: 'Explains how active retrieval during transit turns dead miles into durable recall.',
+      actionPrompt: 'Pause for 30 seconds at the end of your walk and state today’s core mental model in your own words.',
       audio: '/media/editorial-sample.mp3',
     },
     conversational: {
-      showName: 'Evening Signal',
-      title: 'Why a blank page is harder than a tight creative brief',
-      topics: ['Creativity', 'Books'],
+      showName: 'Commute Rep',
+      title: 'Turn 15 minutes in transit into deliberate skill reps',
+      topics: ['Public speaking', 'Career growth'],
       cover: 'silk',
-      duration: 10,
-      whyItFits: 'Unwinds your evening with thoughtful, energizing stories that spark ideas.',
+      duration: 5,
+      whyItFits: 'Feels like a focused warm-up with a coach right before you step into the office.',
+      actionPrompt: 'Pick one real conversation on today’s calendar and rehearse your opening 15 seconds now.',
       audio: '/media/railway-time.mp3',
     },
   },
 };
+legacySampleMatrix.explore = legacySampleMatrix.habits;
+legacySampleMatrix.inspire = legacySampleMatrix.commute;
 
 // Other goals remain available to the personalized show preview.
 export const SAMPLE_MATRIX = {
@@ -291,8 +304,14 @@ export const SAMPLE_MATRIX = {
   ...Object.fromEntries(Object.entries(SAMPLE_SHOWS).map(([goal, show]) => [
     goal,
     Object.fromEntries(Object.entries(show.styles).map(([style, episode]) => [style, {
-      ...episode, showName: show.name, topic: show.topic, premise: show.premise,
-      topics: show.tags, cover: show.cover, duration: 10,
+      ...episode,
+      showName: show.name,
+      topic: show.topic,
+      premise: show.premise,
+      topics: show.tags,
+      cover: show.cover,
+      episodeCover: show.episodeCover,
+      duration: 10,
       audio: `/media/sampler/${goal}-${style}.mp3`,
     }])),
   ])),
@@ -327,14 +346,14 @@ export const GOAL_REVIEWS = {
       'Every episode builds on yesterday instead of resetting to 101. Ten minutes a day turned a topic I kept putting off into something I can explain clearly.',
     badge: 'Early access listener · Learn and master a skill',
   },
-  explore: {
+  habits: {
     author: 'Hannah L.',
     context: 'Listens while walking the dog',
     quote:
       'I picked history, architecture, and biology and somehow it finds connections I never would have searched for. It’s the best ten minutes of my day.',
     badge: 'Early access listener · Explore new interests',
   },
-  inspire: {
+  commute: {
     author: 'Devon M.',
     context: 'Listens while winding down at 6 PM',
     quote:
@@ -342,6 +361,8 @@ export const GOAL_REVIEWS = {
     badge: 'Early access listener · Be entertained and inspired',
   },
 };
+GOAL_REVIEWS.explore = GOAL_REVIEWS.habits;
+GOAL_REVIEWS.inspire = GOAL_REVIEWS.commute;
 
 export const LISTENER_CLIPS = [
   {
@@ -397,24 +418,23 @@ export function resolveSwitcher(goalId, styleId) {
 }
 
 export function switcherEpisode(goalId, styleId) {
-  const { item, episode, style } = resolveSwitcher(goalId, styleId);
-  const label = SWITCHER_STYLES.find((entry) => entry.id === style).label;
+  const { item, episode } = resolveSwitcher(goalId, styleId);
   return `<div class="switcher-detail">
-    <section class="switcher-episode" aria-label="Episode teaser">
+    <section class="switcher-episode" aria-label="Coaching session preview">
       <h3 class="heading switcher-episode-title">${esc(episode.title)}</h3>
-      <!--<p class="body meta">${esc(item.voice)}</p>-->
-      ${player(episode)}
+      ${player({ ...episode, actionPrompt: item.actionPrompt })}
     </section>
-    <section class="switcher-episode-list" aria-label="Current episode">
-      <h3 class="heading">Current episode</h3>
+    <section class="switcher-episode-list" aria-label="Curriculum session">
+      <h3 class="heading">Session 1</h3>
         <button type="button" class="switcher-episode-button" data-act="sample-episode">
-          ${artwork(item.cover, 'switcher-episode-art')}
+          ${artwork(item.episodeCover, 'switcher-episode-art')}
           <span class="episode-copy">
             <span class="heading">${esc(episode.title)}</span>
-            <span class="body meta">${esc(item.topics.join(' · '))}</span>
+            <span class="body meta">${esc(item.topics.join(' · '))} ${esc(item.duration ? `· ${esc(item.duration)} min` : '')}</span>
           </span>
           <span class="body episode-status">Preview</span>
         </button>
+        ${item.actionPrompt ? `<div class="action-callout"><span class="body meta action-callout-label">Apply today</span><p class="body">${esc(item.actionPrompt)}</p></div>` : ''}
     </section>
   </div>`;
 }
@@ -436,12 +456,13 @@ export function switcherPreview(goalId, styleId) {
 
 export function sampleSwitcher(goalId, styleId) {
   const { goal, style } = resolveSwitcher(goalId, styleId);
-  return `<section id="sample" class="sample-switcher" aria-label="Interactive sample show switcher">
+  return `<section id="sample" class="sample-switcher" aria-label="Curriculum of One sample switcher">
     <div class="switcher-head">
-      <h2 class="heading">Hear how PodForMe sounds</h2>
-      <p class="body meta">Switch goal and presentation style to hear a real preview clip.</p>
+      <h2 class="heading">Hear a sample</h2>
+      <p class="body meta">Switch goal and presentation style to hear how PodForMe sounds.</p>
     </div>
-    <div class="switcher-pills" role="tablist" aria-label="Sample goals">
+    <div class="switcher-pills" role="tablist" aria-label="Sample coaching goals">
+      <p>Goals</p>
       ${SWITCHER_GOALS.map(
         (g) => `<button type="button" role="tab" class="body switcher-pill" data-act="switch-goal" data-value="${g.id}" aria-selected="${g.id === goal}">${esc(g.label)}</button>`,
       ).join('')}
@@ -451,12 +472,13 @@ export function sampleSwitcher(goalId, styleId) {
         ${switcherPreview(goal, style)}
       </div>
       <div class="switcher-footer">
-        <div class="style-pills" role="tablist" aria-label="Presentation style">
+      <p>Coaching Style</p>
+        <div class="style-pills" role="tablist" aria-label="Coaching style">
           ${SWITCHER_STYLES.map(
             (s) => `<button type="button" role="tab" class="body style-pill" data-act="switch-style" data-value="${s.id}" aria-selected="${s.id === style}">${esc(s.label)}</button>`,
           ).join('')}
         </div>
-        <button type="button" class="body button" data-act="build-like-this" data-goal="${goal}" data-style="${style}">Build a show like this →</button>
+        <button type="button" class="body button" data-act="build-like-this" data-goal="${goal}" data-style="${style}">Build a coach like this →</button>
       </div>
       <div class="body live-error" role="alert"></div>
     </div>
@@ -494,9 +516,9 @@ export function listenerClipsSection() {
 export const sampleShow = {
   name: 'The Timekeepers',
   description:
-    'How a city clock, a railway timetable and a missed meeting can teach us to make better decisions at work.',
+    'A 5-session Curriculum of One turning coordination failures into mental models you can use in strategic decisions this week.',
   cover: 'clockwork',
-  duration: 10,
+  duration: 5,
   episodes: [
     {
       title: 'Why Bristol needed two minute hands',
@@ -517,7 +539,7 @@ export function identity(show) {
     ${artwork(show.cover)}
     <div><h2 class="heading">${esc(show.name)}</h2>
       <p class="body">${esc(show.description)}</p>
-      <p class="body meta">Daily · ${show.duration} minutes</p>
+      <p class="body meta">Daily coaching · ${show.duration} min/session</p>
     </div>
   </div>`;
 }
@@ -566,7 +588,7 @@ export function showCard(show, heading, current) {
 }
 
 function audioElement(episode, controls = 'controls') {
-  return `<audio class="tracked-audio" id="preview-player" ${controls} controlsList="nodownload noplaybackrate" preload="metadata"
+  return `<audio class="tracked-audio" id="preview-player" ${controls} controlsList="nodownload" preload="metadata"
     data-media-id="${esc(episode.id)}" src="${esc(episode.audio)}" aria-label="Play ${esc(episode.title)}"></audio>`;
 }
 
@@ -575,21 +597,16 @@ export function sourceList(sources, label = 'Sources') {
   return `<details class="source-list body">
     <summary>${label} (${sources.length})</summary>
     <ul>
-      ${sources.map(({ title, url }) => {
-        const host = new URL(url).hostname;
-        return `<li><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">
-          ${esc(title)} <span aria-hidden="true">↗</span>
-          ${title === host ? '' : `<span class="meta body">${esc(host)}</span>`}
-        </a></li>`;
-      }).join('')}
+      ${sources.map(({ url }) => `<li>${esc(url)}</li>`).join('')}
     </ul>
   </details>`;
 }
 
 export function player(episode, listening = false) {
   return `<div class="player">${listening ? `<h2 class="heading">${esc(episode.title)}</h2>` : ''}
+    ${episode.adaptationReason ? `<p class="body meta adaptation-note">${esc(episode.adaptationReason)}</p>` : ''}
     ${audioElement(episode)}
-    <p class="body meta">${episode.preview ? 'Audio preview · ' : ''}AI narration</p>
+    <p class="body meta">${episode.preview ? 'Session preview · ' : ''}Personal audio coaching</p>
     ${sourceList(episode.sources)}
   </div>`;
 }
@@ -597,7 +614,7 @@ export function player(episode, listening = false) {
 export function offerPreview(cover, episode) {
   return `<section class="offer-preview" aria-label="Your audio preview">
     <div class="preview-info">
-      ${episodeArt(cover, 1)}
+      ${episodeArt(episode.episodeCover ?? cover, 1)}
       <div>
         <h3 class="heading">${esc(episode.title)}</h3>
       </div>

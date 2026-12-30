@@ -8,6 +8,7 @@ import { stopDraft, queuePass } from './lifecycle.mjs';
 import { randomUUID, randomInt } from 'node:crypto';
 import { db, hash, record, session, transaction, orderFor, activeOrder } from './store.mjs';
 import { enqueueEpisode, processQueue, generationAvailable } from './jobs.mjs';
+import { checkoutReadiness } from './checkout-readiness.mjs';
 
 const {
   STRIPE_ACCOUNT_ID,
@@ -25,17 +26,10 @@ const stripe = STRIPE_SECRET_KEY
 const origin = APP_ORIGIN ? new URL(APP_ORIGIN).origin : '';
 const live = STRIPE_SECRET_KEY?.includes('_live_');
 
-const configured = !!(
-  !process.env.VERCEL &&
-  generationAvailable &&
-  stripe &&
-  STRIPE_ACCOUNT_ID &&
-  (STRIPE_ANNUAL_PRICE_ID || STRIPE_PRICE_ID) &&
-  STRIPE_WEBHOOK_SECRET &&
-  RESEND_API_KEY &&
-  RESEND_FROM &&
-  (origin.startsWith('https://') || (!live && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)))
-);
+const readiness = checkoutReadiness(process.env, generationAvailable);
+// Existing monthly subscribers must retain access to billing management.
+const configured = readiness.available ||
+  (!!STRIPE_PRICE_ID && readiness.missing.length === 1 && readiness.missing[0] === 'annual_price');
 export const offer = {
   ...(process.env.PODFORME_MOBILE_TEST === '1' ? { mobileTest: true } : {}),
   id: 'ny2027-annual',
@@ -273,8 +267,11 @@ async function reconcile(order, subscriptionId, email) {
       }
       else if (invoice.id !== latest.paid_invoice)
         await record(s, 'subscription_renewed', { plan_key: offer.plan_key }, 'server');
-      if (invoice.id !== latest.paid_invoice)
+      if (invoice.id !== latest.paid_invoice) {
+        await db.prepare('INSERT OR IGNORE INTO launch_payments(invoice,order_id,collected,annual,received) VALUES(?,?,?,?,?)')
+          .run(invoice.id, order.id, invoice.amount_paid, Number(item.recurring.interval === 'year'), Date.now());
         await record(s, 'payment_succeeded', { amount: invoice.amount_paid, currency: 'usd' }, 'server');
+      }
       await db.prepare("UPDATE sessions SET step='activation',updated=? WHERE id=?").run(
         new Date().toISOString(),
         s.id,
@@ -334,6 +331,23 @@ export async function cancellationFor(s, order) {
   return null;
 }
 
+async function invoiceRefunds(invoice) {
+  const refunds = new Map();
+  const payments = stripe.invoicePayments.list({ invoice, status: 'paid', limit: 100 });
+  for await (const { payment } of payments) {
+    const type = payment.type;
+    if (type !== 'payment_intent' && type !== 'charge') continue;
+    const id = payment[type];
+    if (!id) throw Error('Missing payment reference.');
+    const matches = stripe.refunds.list({ [type]: typeof id === 'string' ? id : id.id, limit: 100 });
+    for await (const refund of matches) {
+      if (refund.currency === 'usd' && refund.amount > 0 && ['pending', 'succeeded'].includes(refund.status))
+        refunds.set(refund.id, refund);
+    }
+  }
+  return [...refunds.values()];
+}
+
 export async function refreshCancellation(s) {
   const order = await orderFor(s.id);
   if (!configured || !order?.subscription) throw unavailable();
@@ -341,9 +355,7 @@ export async function refreshCancellation(s) {
   const latest = await orderFor(s.id);
   let refund = null;
   if (latest.paid_invoice) {
-    const refunds = await stripe.refunds.list({ invoice: latest.paid_invoice, limit: 100 });
-    refund = refunds.data.find((item) =>
-      ['pending', 'succeeded'].includes(item.status) && item.amount > 0 && item.currency === 'usd');
+    [refund] = await invoiceRefunds(latest.paid_invoice);
   }
   await db.prepare('UPDATE orders SET refund_id=?,refund_amount=? WHERE id=?').run(
     refund?.id ?? null,
@@ -428,6 +440,35 @@ export async function handleWebhook(raw, signature) {
     if (order && (await orderFor(order.session_id))?.id === order.id) await reconcile(order, id, order.email);
   }
   await db.prepare('INSERT OR IGNORE INTO webhook_events(id,received) VALUES(?,?)').run(event.id, Date.now());
+}
+
+export async function reconcileLaunch() {
+  if (!configured) return;
+  let failed = false;
+  const attempts = await db.prepare(`SELECT * FROM orders WHERE status IN ('open','processing')
+    AND stripe_id IS NOT NULL ORDER BY created LIMIT 20`).all();
+  for (const attempt of attempts) {
+    try {
+      const checkout = await stripe.checkout.sessions.retrieve(attempt.stripe_id);
+      if (checkout.status === 'complete' && checkout.payment_status === 'paid')
+        await reconcileCheckout(attempt, checkout);
+      else if (checkout.status === 'expired')
+        await db.prepare("UPDATE orders SET status='expired' WHERE id=? AND status='open'").run(attempt.id);
+    } catch {
+      failed = true;
+    }
+  }
+  const payments = await db.prepare('SELECT invoice,collected FROM launch_payments WHERE collected>0 AND received>?').all(Date.now() - 30 * 86400000);
+  for (const { invoice, collected } of payments) {
+    try {
+      const refunds = await invoiceRefunds(invoice);
+      const amount = refunds.reduce((sum, refund) => sum + refund.amount, 0);
+      await db.prepare('UPDATE launch_payments SET refunded=? WHERE invoice=?').run(Math.min(amount, collected), invoice);
+    } catch {
+      failed = true;
+    }
+  }
+  if (failed) throw Error('Some launch payments need another reconciliation.');
 }
 
 export async function refreshSubscriptions() {

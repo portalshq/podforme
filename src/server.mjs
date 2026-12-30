@@ -1,6 +1,6 @@
 import { smsEnabled, verifyPhone } from './recovery-sms.mjs';
 import { advocatePreferences, armAdvocacy, bindDevice, createShare, invitation, shareStats, newDevice, verifiedDevice } from './advocacy.mjs';
-import { handlePublicShare, handleWall } from './public-share.mjs';
+import { handlePublicShare, handleWall, publishEpisode } from './public-share.mjs';
 import http from 'node:http';
 import { armReferrals, findShare } from './referral-events.mjs';
 import { pathToFileURL } from 'node:url';
@@ -15,6 +15,7 @@ import { statSync, createReadStream, existsSync, unlinkSync } from 'node:fs';
 import { join, resolve, extname } from 'node:path';
 import { DEFAULT_PROFILE, FUNNEL_STEPS, fallbackTasteConcepts, normalizeTimeZone, validateProfile } from './editorial.mjs';
 import { generateTasteConcepts } from './program.mjs';
+import { resolvePublicSources } from './source-urls.mjs';
 import {
   db,
   root,
@@ -25,7 +26,6 @@ import {
   record,
   transaction,
   publicShow,
-  publicSources,
   currentPreview,
   setState,
   orderFor,
@@ -40,6 +40,7 @@ import {
   handleWebhook,
   manageBilling,
   refreshSubscriptions,
+  reconcileLaunch,
   cancellationFor,
   refreshCancellation,
 } from './billing.mjs';
@@ -72,6 +73,12 @@ async function getSession(res, url, cookies) {
   const id = cookies[cookieName];
   let s = id && /^[a-f0-9]{64}$/.test(id) ? await session(id) : null;
   const ref = safeCampaign(url.searchParams.get('ref'));
+  const source = safeCampaign(url.searchParams.get('utm_source'));
+  if (s && source && !s.started && !JSON.parse(s.attribution).source && !JSON.parse(s.attribution).pass) {
+    const attribution = { ...JSON.parse(s.attribution), source, campaign: safeCampaign(url.searchParams.get('utm_campaign')) };
+    await db.prepare('UPDATE sessions SET attribution=? WHERE id=? AND started=0').run(JSON.stringify(attribution), s.id);
+    s = await session(s.id);
+  }
   if (s && ref && !s.started && !JSON.parse(s.attribution).ref && !JSON.parse(s.attribution).pass && await invitation(ref)) {
     await db.prepare('UPDATE sessions SET attribution=? WHERE id=?').run(
       JSON.stringify({ ...JSON.parse(s.attribution), ref, source: 'shared_clip' }), s.id);
@@ -82,7 +89,7 @@ async function getSession(res, url, cookies) {
     const id = randomBytes(32).toString('hex'),
       created = now();
     const attribution = {
-      source: safeCampaign(url.searchParams.get('utm_source')),
+      source,
       medium: safeCampaign(url.searchParams.get('utm_medium')),
       campaign: safeCampaign(url.searchParams.get('utm_campaign')),
       ref: safeCampaign(url.searchParams.get('ref')),
@@ -174,7 +181,7 @@ async function sessionView(s, account) {
       stage: content.script ? 2 : content.plan ? 1 : 0,
       error: legacy ? 'Create a new recording with your saved choices.' : pv.error,
       content: ready ? publicShow(content) : null,
-      sources: status === 'failed' ? [] : publicSources(content),
+      sources: status === 'failed' ? [] : await resolvePublicSources(content),
       audio: ready ? '/api/audio/' + pv.id : null,
     };
     if (!ready) step = 'generate';
@@ -720,6 +727,14 @@ export async function handleRequest(req, res) {
         await advocatePreferences(s.id, await body(req));
         return json(res, 200, await shareStats(s.id));
       }
+      if (path === '/api/episode-share' && req.method === 'POST') {
+        if (!account || !await activeOrder(s.id)) return json(res, 401, { error: 'Sign in to share this session.' });
+        if (!allowRequest(req, 'share', 6)) return json(res, 429, { error: 'Please wait before trying again.' });
+        const { episode } = await body(req);
+        const share = await publishEpisode(s.id, episode);
+        if (!share) return json(res, 404, { error: 'Episode unavailable.' });
+        return json(res, 200, share);
+      }
       if (path === '/api/share' && req.method === 'POST') {
         if (!account || !enabled || !(await activeOrder(s.id))?.subscription)
           return json(res, 401, { error: 'Sign in to share your show.' });
@@ -761,7 +776,8 @@ export async function handleRequest(req, res) {
             const listening = await db.prepare('SELECT seconds FROM listening WHERE episode_id=?').get(episode.id);
             finished = episode.duration > 0 && (listening?.seconds || 0) >= episode.duration * 0.9;
             if (finished) {
-              await db.prepare('INSERT OR IGNORE INTO episode_completions VALUES(?)').run(episode.id);
+              const added = await db.prepare('INSERT OR IGNORE INTO episode_completions VALUES(?)').run(episode.id);
+              if (added.changes) await db.prepare('INSERT INTO launch_listens VALUES(?,?)').run(episode.id, Date.now());
               await engagementChanged(s.id);
             }
           });
@@ -900,5 +916,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   );
   if (offer.available && !mobileTest) setInterval(() => {
     void refreshSubscriptions().catch(() => console.error('Could not refresh subscriptions.'));
+    void reconcileLaunch().catch(() => console.error('Could not reconcile launch payments.'));
   }, 300000).unref();
 }

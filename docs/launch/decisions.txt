@@ -1,0 +1,43 @@
+Before you book a meeting to settle a decision, write down the name of the person who can make it. Then write down the name of the person who will get it made. You might discover why the last meeting ended with another meeting.
+
+Imagine it's Tuesday afternoon. Your team is about to release a new reporting dashboard. A customer has asked for an export button. Sales wants it in the launch. Engineering says it could delay the release. Support would like to avoid a week of manual work.
+
+Everyone agrees that the question matters. Everyone has a different idea of who needs to answer it.
+
+So you put thirty minutes on the calendar. At the end of the meeting, you have four opinions, a request for a more accurate estimate, and another thirty minutes on Friday.
+
+Let's replay that Tuesday.
+
+You write one sentence in the project channel. Should we wait for the export button or release the dashboard on Thursday and add exports next week?
+
+Then you ask your product lead, Priya, if she can make that call. She agrees. You offer to collect the information and get her a decision by noon tomorrow.
+
+This is a small version of a decision process Atlassian calls D A C I. It separates the driver who gets the work moving from the approver who has the final say. It also distinguishes the people who can contribute useful evidence from those who need to hear the outcome.
+
+There's a nice companion idea in Atlassian's guide to team responsibilities. When people have different assumptions about who owns a piece of work, make those assumptions explicit. In this case, the most valuable part of the process is the moment Priya says yes, I can make that decision.
+
+Now you're the driver. Your job is to make the choice easier.
+
+You ask sales one question. What commitment have we made to this customer?
+
+Sales comes back with an email. The customer needs a weekly export for a board meeting on Monday. That's different from needing the button on Thursday.
+
+You ask engineering how long the button will take. Three days, with a chance of running into the weekend.
+
+Then you ask support what it would take to get the customer the numbers by Monday. One person could prepare the file in twenty minutes. They can do it once, as long as they have the right access.
+
+You put those facts together. You recommend releasing on Thursday and arranging a single export on Friday. You include the biggest risk. If support can't get access by Thursday afternoon, the customer could miss the deadline.
+
+Priya can now make a decision in a few minutes. She asks for the access check before the release. You confirm it, post the decision, and tell sales exactly what they can promise the customer.
+
+The useful part here is how little anyone had to read. Each person answered the question they were qualified to answer. Somebody else took responsibility for the tradeoff.
+
+What if Priya says the call belongs to the head of sales? That's useful information too. Find out whether the head of sales can actually move the release date. If two people own different parts of the question, split it. Who decides what you promise the customer? Who decides when the dashboard ships? A short conversation between those two people may save the whole team an hour.
+
+Some choices do deserve a room. If the proposed change would expose private data or create an irreversible commitment, get the appropriate review before you act. A clear decision owner helps you find the right people for that discussion.
+
+Here's a drill you can do before your next meeting. Pick one unresolved question from the agenda. Write the options in a single sentence. Add the person making the call and a deadline. Underneath, list the one fact that could change the answer.
+
+Send that question to the person who has the fact. If you get an answer, give the decision owner a chance to make the call before the meeting starts.
+
+If the meeting still happens, you'll know exactly what you need to resolve.

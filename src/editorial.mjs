@@ -19,25 +19,38 @@ export const PROMPT_MAX_LENGTH = 400;
 export const TASTE_TEST_SIZE = 4;
 export const TASTE_SELECTION_LIMIT = 3;
 
+const LEGACY_GOAL_MAP = {
+  explore: 'habits',
+  inspire: 'commute',
+};
+
 export const GOAL_ALIASES = {
   ahead: 'ahead',
   informed: 'ahead',
   news: 'ahead',
+  edge: 'ahead',
   career: 'career',
   work: 'career',
   professional: 'career',
+  growth: 'career',
   learn: 'learn',
   skill: 'learn',
   skills: 'learn',
   master: 'learn',
-  explore: 'explore',
-  curious: 'explore',
+  mastery: 'learn',
+  habits: 'habits',
+  habit: 'habits',
+  explore: 'habits',
+  curious: 'habits',
   decide: 'decide',
   decision: 'decide',
   decisions: 'decide',
-  inspire: 'inspire',
-  entertain: 'inspire',
-  stories: 'inspire',
+  models: 'decide',
+  commute: 'commute',
+  practice: 'commute',
+  inspire: 'commute',
+  entertain: 'commute',
+  stories: 'commute',
 };
 
 export function resolveGoalParam(value) {
@@ -115,14 +128,14 @@ export const TOPICS = [
 ];
 
 const aiWorkIdeas = [
-  ['Story', 'The AI summary that missed a deadline',
-    'Follow a project lead who spots one missing promise in an AI recap of a client call.'],
-  ['Explainer', 'Why AI sounds sure when it’s wrong',
-    'Hear how a model can give two conflicting answers to the same question with equal confidence.'],
-  ['Debate', 'Who trains the next generation of workers?',
-    'A manager and a new hire debate how to teach judgment when AI handles the first assignments.'],
-  ['Workshop', 'Which meetings could become a memo?',
-    'Try a two-minute test to separate decisions that need a conversation from updates a team can read.'],
+  ['Case study', 'The AI recap that missed one client promise',
+    'Trace how a team lead catches a subtle omission in an automated summary before it costs an account.'],
+  ['Mental model', 'Why confident AI answers still fail edge cases',
+    'Learn a three-check verification habit for spotting plausible errors in high-stakes work.'],
+  ['Stress-test', 'Who trains juniors when AI drafts first?',
+    'Weigh two operating models for building real judgment when entry-level tasks get automated.'],
+  ['Daily drill', 'Convert one recurring meeting into a 5-minute brief',
+    'Run a two-minute audit on today’s calendar to replace status syncs with sharper decisions.'],
 ];
 
 export function fallbackTasteConcepts(topicIds, revision) {
@@ -130,69 +143,69 @@ export function fallbackTasteConcepts(topicIds, revision) {
   const [first, second = first, third = first] = topics;
   const aiWork = topics.length === 2 && topicIds.includes('artificial-intelligence') && topicIds.includes('future-of-work');
   const ideas = aiWork ? aiWorkIdeas : [
-    ['Story', first.followUp, `Follow the people behind a turning point in ${first.label.toLowerCase()}.`],
-    ['Explainer', second.angle, `A closer look at ${second.description.toLowerCase()} through one everyday example.`],
-    ['Debate', `What do we get wrong about ${third.label.toLowerCase()}?`,
-      'Hear two competing explanations for the same result and the evidence that could settle the question.'],
-    ['Workshop', `A field test for ${first.label.toLowerCase()}`,
-      `Pick one claim about ${first.label.toLowerCase()} and design a small test you can try this week.`],
+    ['Case study', first.followUp, `Examine the decision point behind a real shift in ${first.label.toLowerCase()}.`],
+    ['Mental model', second.angle, `Apply a core framework from ${second.description.toLowerCase()} to a real trade-off.`],
+    ['Stress-test', `The costly blind spot in ${third.label.toLowerCase()}`,
+      'Compare two competing explanations and the evidence that separates signal from consensus.'],
+    ['Daily drill', `A 5-minute field test for ${first.label.toLowerCase()}`,
+      `Turn one core principle from ${first.label.toLowerCase()} into a concrete experiment for today.`],
   ];
-  const covers = ['facade', 'sphere', 'prism', 'book'];
+  const covers = ['staircase', 'aperture', 'chess', 'metronome'];
   return ideas.map(([format, title, description], index) => ({
     id: `fallback-${revision}-${index}`, format, title, description, cover: covers[index],
   }));
 }
 
 export const GOALS = [
-  {id:'ahead', label:'Stay informed', desc:'Follow the news that matters to you'},
-  {id:'career', label:'Advance professionally', desc:'Build skills for work'},
-  {id:'learn', label:'Learn and master a skill', desc:'Practice a skill daily'},
-  {id:'explore', label:'Explore new interests', desc:'Explore a subject you’ve put off'},
-  {id:'decide', label:'Make better decisions', desc:'Find clarity in difficult choices'},
-  {id:'inspire', label:'Be entertained and inspired', desc:'Find surprising stories'}
+  { id: 'ahead', label: 'Get a daily edge in your field', desc: 'Spot shifts early and turn noise into useable knowledge' },
+  { id: 'learn', label: 'Master a new skill in 10 minutes a day', desc: 'Build through daily practice' },
+  { id: 'decide', label: 'Sharpen your decision-making', desc: 'Stress-test hard choices with proven frameworks' },
+  { id: 'career', label: 'Accelerate your career growth', desc: 'Develop leadership and negotiation skills' },
+  { id: 'habits', label: 'Build habits that stick', desc: 'Turn daily intention into repeatable results' },
+  // { id: 'commute', label: 'Turn downtime into deliberate practice', desc: 'Convert walks and drives into structured skill reps' },
 ];
 
 export const FRUSTRATIONS = [
-  {id:'too-much', label:'Too much information', desc:'I’m unsure what matters'},
-  {id:'not-enough-time', label:'I’m short on time', desc:'I spend hours searching'},
-  {id:'repetitive', label:'Content feels repetitive', desc:'I hear the same ideas'},
-  {id:'discovery', label:'Good material is hard to find', desc:'I look in too many places'},
-  {id:'shallow', label:'Explanations are too shallow', desc:'I want more context'},
-  {id:'inconsistent', label:'I lose momentum', desc:'I lose track of my progress'},
-  {id:'prioritize', label:'Where do I start?', desc:'I need a clear learning plan'},
-  {id:'application', label:'Applying ideas is hard', desc:'I need practical examples'}
+  { id: 'too-much', label: 'Information overload', desc: "I'm unsure what to focus on" },
+  { id: 'not-enough-time', label: 'Zero study time', desc: 'No blocks left for deep reading' },
+  { id: 'repetitive', label: 'Content feels repetitive', desc: 'Hearing the same recycled takes' },
+  { id: 'discovery', label: 'Good material is hard to find', desc: 'Too much searching for real rigor' },
+  { id: 'shallow', label: 'Surface-level advice', desc: 'Missing nuance when stakes rise' },
+  { id: 'inconsistent', label: 'I lose momentum', desc: 'Hard to sustain daily practice' },
+  { id: 'prioritize', label: 'Where do I start?', desc: 'I need a clear learning plan' },
+  { id: 'application', label: 'Knowing vs. applying', desc: 'Trouble turning ideas into results' },
 ];
 
 export const DEPTHS = [
-  {id:'brief', label:'Focused briefing', desc:'The important point, quickly'},
-  {id:'balanced', label:'Balanced explanation', desc:'The idea, context and implications'},
-  {id:'deep', label:'Deep exploration', desc:'Connections, nuance and the details'}
+  { id: 'brief', label: '5-minute drill', desc: 'Core mental model and same-day action' },
+  { id: 'balanced', label: 'Balanced explanation', desc: 'The idea, context and implications' },
+  { id: 'deep', label: 'Deep exploration', desc: 'Connections, nuance and the details' },
 ];
 
 export const STYLES = [
-  {id:'clear', label:'Clear and concise', desc:'Get to the point without filler'},
-  {id:'story', label:'Story-driven', desc:'Make the idea memorable through narrative'},
-  {id:'analytical', label:'Analytical', desc:'Compare evidence and trade-offs'},
-  {id:'conversational', label:'Conversational', desc:'Make difficult ideas feel approachable'}
+  { id: 'clear', label: 'Clear and concise', desc: 'Get to the point without filler' },
+  { id: 'story', label: 'Case-driven', desc: 'Anchor lessons in real history' },
+  { id: 'analytical', label: 'Analytical', desc: 'Compare evidence and trade-offs' },
+  { id: 'conversational', label: 'Conversational', desc: 'Make hard problems feel approachable' },
 ];
 
 export const PRACTICALITY = [
-  {id:'ideas', label:'Ideas first', desc:'I mainly want perspective and understanding'},
-  {id:'balanced', label:'A balanced mix', desc:'Give me insight, then show me what it could change'},
-  {id:'action', label:'Practical application', desc:'End with decisions, exercises or next steps I can use'}
+  { id: 'action', label: 'Action-first (Recommended)', desc: 'End every session with a concrete drill or prompt' },
+  { id: 'balanced', label: 'A balanced mix', desc: 'Explain the framework, then show where to apply it' },
+  { id: 'ideas', label: 'Strategic perspective', desc: 'Sharpen judgment and long-horizon thinking first' },
 ];
 
 export const ROUTINES = [
-  {id:'morning', label:'Morning', desc:'Start my day informed', time:'07:00'},
-  {id:'commute', label:'On the go', desc:'Make a walk or commute worthwhile', time:'08:00'},
-  {id:'break', label:'Midday', desc:'Take a worthwhile break', time:'12:00'},
-  {id:'evening', label:'Evening', desc:'Wind down with something interesting', time:'18:00'}
+  { id: 'morning', label: 'Morning', desc: 'Start my day informed', time: '07:00' },
+  { id: 'commute', label: 'On the go', desc: 'Make the most of a walk or commute', time: '08:00' },
+  { id: 'break', label: 'Midday', desc: 'A worthwhile break', time: '12:00' },
+  { id: 'evening', label: 'Evening', desc: 'Wind down with something to reflect on', time: '18:00' },
 ];
 
 export const DURATIONS = [5, 10, 15, 20];
 
 export const DEFAULT_PROFILE = {
-  goal:'', topics:[], frustrations:[], depth:'balanced', style:'clear', practical:'balanced',
+  goal:'', topics:[], frustrations:[], depth:'balanced', style:'clear', practical:'action',
   duration:null, routine:'', time:'', timezone:'UTC', concepts:[],
   listenerName:'', focusPrompt:'', email:'', alertPhone:'', alertChannel:'sms'
 };
@@ -248,7 +261,9 @@ export function tasteInputs(profile) {
 
 export function validateProfile(p, complete = false, limit = INITIAL_TOPIC_LIMIT, conceptOptions = []) {
   if (!p || typeof p !== 'object') throw Error('Choose your preferences.');
-  if (!new Set(GOALS.map(x => x.id)).has(p.goal) && p.goal !== '') throw Error('Choose a valid ambition.');
+  const rawGoal = typeof p.goal === 'string' ? p.goal.trim() : '';
+  const goal = LEGACY_GOAL_MAP[rawGoal] ?? rawGoal;
+  if (!new Set(GOALS.map(x => x.id)).has(goal) && goal !== '') throw Error('Choose a valid coaching goal.');
   if (complete || !Array.isArray(p.topics) || p.topics.length) validateTopics(p.topics, limit);
   if (p.custom) throw Error('Choose topics from the list.');
   // Older drafts may contain several choices or the retired unwind option.
@@ -270,12 +285,12 @@ export function validateProfile(p, complete = false, limit = INITIAL_TOPIC_LIMIT
   const alertPhone = typeof p.alertPhone === 'string' ? p.alertPhone.trim() : '';
   if (alertPhone && !isValidPhone(alertPhone)) throw Error('Enter a valid phone number for text or WhatsApp alerts.');
   const alertChannel = p.alertChannel === 'whatsapp' ? 'whatsapp' : 'sms';
-  if (complete && (!p.goal || !p.topics.length || !p.depth || !p.style || !p.practical ||
+  if (complete && (!goal || !p.topics.length || !p.depth || !p.style || !p.practical ||
       !p.duration || !p.routine || !p.time || focusPrompt.length < PROMPT_MIN_LENGTH)) {
     throw Error('Finish your preferences first.');
   }
   return {
-    goal: p.goal,
+    goal,
     topics: p.topics,
     frustrations: (p.frustrations ?? []).filter(id => id !== 'unwind'),
     depth: p.depth,

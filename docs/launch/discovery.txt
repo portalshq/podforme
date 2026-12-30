@@ -1,0 +1,39 @@
+The most useful question on a discovery call might be about the last purchase your prospect made. It gives you a way to find the person who can approve the next one, without putting your contact on the spot.
+
+Imagine you're talking to a sales director named Kim. Her team spends Friday afternoon cleaning up account notes. You sell a tool that can cut that work down. Kim says she loves it. You ask whether she's the decision maker. She says yes.
+
+Three weeks later, you learn that somebody in operations needs to approve every new integration. Nobody has spoken to that person yet.
+
+Here's how that first call could have gone.
+
+Kim, last time you brought in a tool for the team, how did you get it from a good idea to something people could actually use?
+
+She tells you about a reporting tool she bought in October. She ran a small test with two account managers. A finance partner signed off on the cost. Then an operations lead asked to see which customer fields the tool could read. That review took a month.
+
+You're listening for two things. Who had the power to say yes? And who had the power to make the whole project wait?
+
+Gong's guide to discovery calls recommends finding out what different members of a buying group are trying to achieve. Atlassian's decision framework draws a useful distinction between the person driving a decision and the person making it. You can apply both ideas without ever mentioning a framework on your call.
+
+Start with the work Kim wants to get done. Ask how she knows the new tool is worth the trouble. Maybe she wants Friday reporting finished before lunch. That's a measure you can use when you plan the test.
+
+Then ask how the last purchase went. As she talks, make a small map. Kim wants the team back on calls. Finance wants to see a credible estimate of the hours saved. Operations wants to know what data leaves the system.
+
+Now ask one question that tests your map. Would the same people need to review this purchase?
+
+Kim might tell you that the finance partner can approve a small pilot, and the operations lead gets involved only when you connect the live account database. That detail changes what you should offer next. A pilot with fictional customer records could give her a useful demonstration while the team works out the review process.
+
+So what do you ask for?
+
+Try this. I can send you a one page description of the fields we'd need. Would it help to get your operations lead's reaction to that before we book the pilot?
+
+That gives Kim something concrete she can forward. It also lets her choose whether an introduction is useful.
+
+There is a good reason to be cautious here. Some buyers have just started exploring a problem. They may have no budget, no agreed project and no reason to involve five colleagues. If the last purchase feels far away, ask what they would need to learn before a conversation with anyone else made sense. Then decide together whether a second call is worth their time.
+
+And if Kim says she can approve the whole thing herself, take that seriously. Ask what would have to happen between her saying yes and the first account manager using the tool. You'll often hear about a step that has nothing to do with purchasing. Training. Data access. A manager who has to free up a morning. Those are real commitments.
+
+Here's your exercise before the next call. Open the notes for a deal that stalled. Write down the goal your contact gave you. Underneath it, put the name of the person who could approve the work. Then write the next action someone on their team would have to take.
+
+Circle anything you guessed.
+
+Use the first conversation you have today to replace one guess with a specific example from the last time they bought something similar. If you can do that, you'll have a better next step than another polite email asking for an update.

@@ -370,7 +370,11 @@ nav,
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: center 0%;
+  object-position: center 25%;
+}
+
+.pillars-section {
+  border-top: 1px solid var(--line);
 }
 
 .proof-grid {
@@ -1082,21 +1086,10 @@ button.episode-row:hover {
   overflow-y: auto;
 }
 
-.source-list a {
-  display: block;
+.source-list li {
   border-top: 1px solid var(--line);
   padding-block: var(--s2);
-  text-decoration: none;
-  outline-offset: -3px;
-}
-
-.source-list a:hover {
-  text-decoration: underline;
-}
-
-.source-list .meta {
-  display: block;
-  margin-top: 0;
+  overflow-wrap: anywhere;
 }
 
 .generation-stage {
@@ -1289,7 +1282,6 @@ button.episode-row:hover {
 
 .benefit-list {
   padding-inline-start: var(--s4);
-  margin-block: var(--s4);
 }
 
 .benefit-list li+li {
@@ -1415,6 +1407,7 @@ button.episode-row:hover {
   .small {
     font-size: .8125rem;
     padding: var(--s2);
+    width: 50%;
   }
 
   .cancellation-note-row {
@@ -2386,6 +2379,43 @@ button.episode-row:hover {
   font-size: .8125rem;
 }
 
+.switcher-why {
+  margin-top: var(--s1);
+  margin-bottom: var(--s3);
+}
+
+.action-callout {
+  margin-top: var(--s3);
+  padding: var(--s3);
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--accent);
+}
+
+.action-callout-label {
+  display: block;
+  color: var(--accent);
+  font-weight: 600;
+  margin-bottom: var(--s1);
+}
+
+.adaptation-note {
+  color: var(--accent);
+  margin-bottom: var(--s2);
+}
+
+.feedback-hint {
+  margin-top: var(--s3);
+}
+
+.coaching-stack {
+  padding: var(--s4);
+}
+
+.coaching-stack .benefit-list {
+  margin-bottom: 0;
+}
+
 .sample-switcher .player audio {
   height: 40px;
   width: 100%;
@@ -2525,7 +2555,7 @@ button.episode-row:hover {
   }
 
   .hero-image {
-    margin-inline: calc(-1 * var(--s2));
+    margin-inline: calc(-1 * var(--s4));
   }
 
   .hero-copy {
@@ -2578,9 +2608,8 @@ button.episode-row:hover {
   margin-top: 0;
 }
 .episode-outline li + li { margin-top: var(--s2); }
-.activation-cart .proof-quote { padding: 0; }
-.activation-cart .summary-accordion { padding: var(--s2) 0 0; }
-.activation-cart .cart-preview-card .offer-preview { margin: 0; padding: 0; }
+/* .activation-cart .summary-accordion { padding: var(--s2) 0 0; } */
+/* .activation-cart .cart-preview-card .offer-preview { margin: 0; padding: 0; } */
 .funnel-bottom:has([data-act="pay"]) .action-note { margin: var(--s2) 0 0; }
 
 .price-saving {

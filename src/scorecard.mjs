@@ -1,6 +1,8 @@
 import { openDatabase } from './database.mjs';
+import { launchTotals, launchSources, sprintReport } from './launch-totals.mjs';
 import { flagRefundReasons } from './cancellation.mjs';
 const db = openDatabase({ readOnly: true });
+const hasLedger = await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='launch_payments'").get();
 const scalar = async (query, ...params) => (await db.prepare(query).get(...params)).n;
 const sessions = await scalar('SELECT count(*) n FROM sessions');
 const starts = await scalar('SELECT count(*) n FROM sessions WHERE started=1');
@@ -49,6 +51,9 @@ console.log(
       paid_per_session: rate(paid, sessions),
       verified_paid: paid,
       gross_subscription_revenue_cents: revenue.collected,
+      launch: hasLedger ? await launchTotals(db) : null,
+      sprint: hasLedger && await scalar("SELECT count(*) n FROM sqlite_master WHERE name='launch_listens'") ? await sprintReport(db) : null,
+      launch_sources: hasLedger ? await launchSources(db) : [],
       revenue_per_session_cents: sessions ? Math.round(revenue.collected / sessions) : null,
       revenue_per_offer_viewer_cents: revenue.viewers ? Math.round(revenue.collected / revenue.viewers) : null,
       bySource,

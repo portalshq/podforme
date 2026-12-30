@@ -1,6 +1,6 @@
 ---
 name: PodForMe
-description: A personalized daily show for learning, mastering skills and discovering stories.
+description: Your personal audio coach — custom daily briefings and mental models built around your exact goals.
 colors:
   primary: "#609AFF"
   primary-ink: "#071122"
@@ -76,9 +76,9 @@ components:
 
 ## Overview
 
-**Creative North Star: "A daily show built around what you want to learn."**
+**Creative North Star: "A daily coaching syllabus built around what you want to master."**
 
-Start with the listener’s goal below the hero. Ask about their topics on the next page, then show three example episodes based on both choices. Ask about the obstacles they face before creating their show, its cover, a playable preview and five episode ideas.
+Start with the member’s coaching goal below the hero. Ask about their focus areas on the next page, then preview a Curriculum of One session anchored to their goal. Calibrate their coaching style and blind spots before designing their 5-session syllabus, cover, playable preview, and same-day action drill.
 
 Use editorial photography on the campaign page and square artwork for the show. Keep the questionnaire quiet and focused so the listener can move through it with one hand.
 

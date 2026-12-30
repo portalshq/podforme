@@ -31,7 +31,7 @@ export function planCards(offer, selected) {
   return `<div class="plan-grid subscription-plans" role="group" aria-label="Billing frequency">
     ${card('annual', `<strong class="plan-price">${prices.monthlyEquivalent}/mo</strong>
       <span class="body">Billed ${formatMoney(prices.annual)} once per year</span>
-      ${savings}<span class="body meta">About ${prices.weeklyEquivalent}/week</span>`)}
+      ${savings}`)}
     ${card('monthly', `<strong class="plan-price">${formatMoney(prices.monthly)}/mo</strong>
       <span class="body">Billed monthly</span>${selected && !offer.monthly_available ? '<span class="body meta">Unavailable</span>' : ''}`)}
   </div>`;

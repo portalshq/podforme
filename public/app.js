@@ -1,4 +1,5 @@
 import { formatMoney, planCards, planTerms, planPrices } from './pricing.js';
+import { launchSamples } from './launch-samples.js';
 import {
   artwork,
   esc,
@@ -159,19 +160,19 @@ function header() {
   if (screen === 'confirmation') {
     return `<header class="container header">${logo()}<nav>
       <a class="body link-button" data-act="privacy" href="/privacy">Privacy</a>
-      ${state.library ? button('My show', 'home', 'button small') : ''}
+      ${state.library ? button('My coaching', 'home', 'button small') : ''}
     </nav></header>`;
   }
   return `<header class="container header">${logo()}<nav>
     <!--<a class="body link-button" data-act="privacy" href="/privacy">Privacy</a>-->
     ${!state.library ? button('Sign in', 'login', 'link-button small') : ''}
-    ${state.library ? button('My show', 'home', 'button small') : button(hasProgress() ? 'Resume my show' : 'Create my show', 'start', 'button small')}
+    ${state.library ? button('My coaching', 'home', 'button small') : button(hasProgress() ? 'Resume my plan' : 'Build my coach', 'start', 'button small')}
   </nav></header>`;
 }
 
 function footer() {
   return `<footer class="container footer body"><span>© 2026 PodForMe · A Portals product</span>
-    <a class="link-button" href="/pricing">Pricing &amp; gifts</a>
+    <a class="link-button" href="/pricing">Plans &amp; gifts</a>
     ${button('Privacy and data', 'privacy', 'link-button')}
   </footer>`;
 }
@@ -183,23 +184,24 @@ function icon(id) {
 function pinnedClip() {
   const clip = state.sharedClip;
   if (!clip) return '';
-  return `<section class="shared-clip" aria-label="Gifted episode">
+  return `<section class="shared-clip" aria-label="Gifted coaching clip">
     <strong>${clip.name ? 'Shared by ' + esc(clip.name) : 'Shared with you'} · ${esc(clip.show)}</strong>
     <p class="body">${esc(clip.title)}</p>
     <audio controls preload="none" src="${esc(clip.audio)}"></audio>
-    <p class="body">14 days free · Then ${rateText()} if you subscribe. Cancel anytime.</p>
+    <p class="body">14 days free · Then ${rateText()} to keep your coaching plan. Cancel anytime.</p>
   </section>`;
 }
 
 function pricing() {
   const { passes } = state.offer;
   app.innerHTML = `${header()}<main class="privacy-panel pricing-page">
-    <h1 class="heading">PodForMe pricing</h1>
+    <h1 class="heading">PodForMe coaching plans</h1>
+    <p class="body">A daily Curriculum of One built around your goals, blind spots, and same-day action drills.</p>
     ${planCards(state.publicOffer || state.offer)}
     <p class="body">US dollars · ${planTerms(state.publicOffer || state.offer)}</p>
-    <a class="button" href="/start">Build my show</a>
-    <section class="section-divider"><h2 class="heading">Give a Gift</h2>
-      <p class="body">Send a prepaid Gift Pass by email. It starts when your friend activates their show and ends automatically.</p>
+    <a class="button" href="/start">Build my coach</a>
+    <section class="section-divider"><h2 class="heading">Give a Coaching Pass</h2>
+      <p class="body">Send a prepaid pass by email. It starts when your friend builds their coaching plan and ends automatically.</p>
       <form id="gift-pass-form">
         <div class="field"><label for="pass-email">Recipient’s email</label>
           <input id="pass-email" name="email" type="email" required maxlength="254" autocomplete="off"></div>
@@ -210,23 +212,31 @@ function pricing() {
     </section></main>${footer()}`;
 }
 
+function coachingPillars() {
+  return `<section class="proof-grid" aria-label="Coaching Pillars">
+    <div><h2 class="heading">${icon('learn')}Tailored to your blind spots</h2><p class="body">Not just topics you like, but skills and challenges you’re actively working through.</p></div>
+    <div><h2 class="heading">${icon('fit')}Progressive, not random</h2><p class="body">Each session builds on yesterday’s—like a structured syllabus designed around your goals.</p></div>
+    <div><h2 class="heading">${icon('better')}Actionable in 5 minutes</h2><p class="body">Every session ends with one clear prompt or framework to apply that same day.</p></div>
+  </section>`;
+}
+
 function landing() {
   if (state.sharedClip || state.passMonths) {
     app.innerHTML = `<main class="container gift-start">${logo(false)}${pinnedClip()}
-      ${state.passMonths ? '<h1 class="heading">Your ' + state.passMonths + '-month Gift Pass</h1>' : ''}
+      ${state.passMonths ? '<h1 class="heading">Your ' + state.passMonths + '-month Coaching Pass</h1>' : ''}
       ${motivation()}</main>`;
     return;
   }
-  const cta = hasProgress() ? 'Resume my show' : 'Create my show';
+  const cta = hasProgress() ? 'Resume my coaching plan' : 'Build my coach';
   app.innerHTML = `${header()}
     <main class="container">
       <section class="hero">
       <div class="hero-image">
-        <img src="/media/listener.webp" width="900" height="1125" fetchpriority="high" alt="A listener wearing headphones on a sunlit city street">
+        <img src="/media/listener.webp" width="900" height="1125" fetchpriority="high" alt="A professional listening to a coaching session on a city walk">
       </div>
         <div class="hero-copy">
-          <h1 class="heading">Start 2027 with something better to listen to.</h1>
-          <p class="body">A <em>personal audio podcast</em> made for the way you think. Discover useful ideas, master skills and enjoy stories chosen for you.</p>
+          <h1 class="heading">Level up in 2027 5 minutes daily</h1>
+          <p class="body">A personal audio coach made for the way you think. Discover useful ideas, master skills and enjoy stories chosen for you.</p>
           <div class="hero-actions">
             ${button(cta, 'start')}
             ${button('Hear a sample', 'sample', 'button secondary')}
@@ -234,11 +244,12 @@ function landing() {
           </div>
         </div>
       </section>
+      <section class="pillars-section" aria-label="Personal audio coaching pillars">${coachingPillars()}</section>
       ${motivation()}
       ${sampleSwitcher(switcherGoal, switcherStyle)}
       <!--${listenerClipsSection()}-->
       <section class="bottom-cta">
-        <div><h2 class="heading">Make 2027 a year of discovery.</h2><p class="body">Choose what you want to learn, then hear a show made for you.</p></div>
+        <div><h2 class="heading">Turn 2027 into daily progress.</h2><p class="body">Stop consuming random content. 5 minutes from a daily coach tailored to your blind spots.</p></div>
         ${button(cta, 'start')}
       </section>
     </main>${footer()}`;
@@ -342,15 +353,15 @@ function canContinue() {
   }
 }
 
-function nextButton(label = 'Continue') {
-  return button(label, 'next', 'button full', !canContinue());
+function nextButton(label = 'Continue', cls="button full") {
+  return button(label, 'next', cls, !canContinue());
 }
 
 function motivation() {
   return `<section id="motivation" aria-labelledby="motivation-heading">
     ${stepProgress()}
-    <h2 id="motivation-heading" class="heading" tabindex="-1">What do you want to learn in 2027?</h2>
-    <p class="body">Tap a goal to start building your personalized audio show.</p>
+    <h2 id="motivation-heading" class="heading" tabindex="-1">What do you want to master in 2027?</h2>
+    <p class="body">Tap one goal to start building your personal coaching syllabus.</p>
     ${choices(GOALS, 'goal', 'goal-grid')}
     <div class="body live-error" role="alert"></div>
   </section>`;
@@ -360,9 +371,9 @@ const goalTopics = {
   ahead: ['artificial-intelligence', 'geopolitics', 'markets', 'economics', 'climate', 'politics', 'science', 'future-of-work', 'energy', 'cybersecurity'],
   career: ['career', 'leadership', 'negotiation', 'management', 'sales', 'marketing', 'product-design', 'artificial-intelligence', 'future-of-work', 'entrepreneurship'],
   learn: ['learning-how-to-learn', 'writing', 'language', 'software-engineering', 'photography', 'data-science', 'creativity', 'food', 'negotiation', 'artificial-intelligence'],
-  explore: ['space', 'history', 'biology', 'physics', 'philosophy', 'architecture', 'nature', 'religion', 'travel', 'psychology'],
+  habits: ['learning-how-to-learn', 'psychology', 'fitness', 'health', 'critical-thinking', 'writing', 'creativity', 'career', 'leadership', 'personal-finance'],
   decide: ['critical-thinking', 'psychology', 'economics', 'personal-finance', 'negotiation', 'leadership', 'relationships', 'investing', 'philosophy', 'data-science'],
-  inspire: ['history', 'travel', 'photography', 'creativity', 'media', 'sports', 'nature', 'food', 'architecture', 'space'],
+  commute: ['critical-thinking', 'negotiation', 'writing', 'public-speaking', 'leadership', 'economics', 'psychology', 'artificial-intelligence', 'product-design', 'history'],
 };
 
 function selectedTopics() {
@@ -370,26 +381,23 @@ function selectedTopics() {
 }
 
 function sampleEpisode() {
-  const item = SAMPLE_MATRIX[profile.goal][profile.style];
-  return { ...item, id: 'sample-' + profile.goal + '-' + profile.style, preview: true };
+  const goal = SAMPLE_MATRIX[profile.goal] ? profile.goal : 'decide';
+  const item = SAMPLE_MATRIX[goal][profile.style] || SAMPLE_MATRIX[goal].clear;
+  return { ...item, id: 'sample-' + goal + '-' + profile.style, preview: true };
 }
 
 function outcome() {
   const sample = sampleEpisode();
   const topics = selectedTopics().map(item => item.label).join(' · ');
   frame(
-    `<h1 class="heading">Here’s what your show will be like.</h1>
-    <p class="body">Your topics · ${esc(topics)}</p>
+    `<h1 class="heading">Here’s what your coaching plan looks like.</h1>
+    <p class="body">Your focus areas · ${esc(topics)}</p>
     <section class="primary-card sample-format">
-      <p class="body meta">Sample daily format · ${esc(sample.showName)}</p>
+      <p class="body meta">Curriculum of One · ${esc(sample.showName)}</p>
       ${offerPreview(sample.cover, sample)}
     </section>
-    <section class="proof-grid" aria-label="PodForMe benefits">
-      <div><h2 class="heading">${icon('learn')}Made around you</h2><p class="body">Choose the things you actually care about.</p></div>
-      <div><h2 class="heading">${icon('fit')}Fits your day</h2><p class="body">Choose your episode length and listening time.</p></div>
-      <div><h2 class="heading">${icon('better')}Better with each listen</h2><p class="body">Your feedback shapes tomorrow’s episode.</p></div>
-    </section>`,
-    nextButton('Choose my show style'),
+    ${coachingPillars()}`,
+    nextButton('Calibrate my coach'),
   );
 }
 
@@ -408,6 +416,7 @@ function topicPicker() {
         <span class="search-icon" aria-hidden="true"></span>
         <input class="body" type="search" id="topic-search" value="${esc(topicQuery)}" placeholder="Search 50+ topics" aria-label="Search 50+ topics">
       </label>
+
     </div>
     ${topicDraft ? '' : `<details class="topic-browser"><summary class="body">Browse all ${topicsCatalog.length} topics</summary>`}
     ${choices(options, 'topics', 'topic-grid')}
@@ -416,23 +425,26 @@ function topicPicker() {
 }
 
 function topics() {
-  const goal = GOALS.find(item => item.id === profile.goal);
-  const recommended = goalTopics[profile.goal];
+  const goal = GOALS.find(item => item.id === profile.goal) || GOALS[0];
+  const recommended = goalTopics[goal.id] || goalTopics.learn;
   const ids = [...new Set([...profile.topics, ...recommended])].slice(0, 12);
   const suggestions = ids.map(id => topicsCatalog.find(item => item.id === id));
   topicQuery = '';
   frame(
-    `<section class="suggestions" aria-label="Suggested topics">
+    `<section class="suggestions" aria-label="Suggested focus areas">
       ${choices(suggestions, 'topics', 'topic-chips')}
     </section>
-    <section class="browse-topics" aria-label="All topics">
+    <section class="browse-topics" aria-label="All focus areas">
       ${topicPicker()}
     </section>`,
     nextButton(),
     `<h1 class="heading">${esc(goal.label)}</h1>
-      <p class="body">Choose up to three topics.
+    <div class="topic-bar">
+      <p class="body">Choose up to three focus areas for your syllabus.
         <span class="topic-count" role="status">${profile.topics.length} of ${limits.topics} selected</span>
-      </p>`
+      </p>
+    ${nextButton("Continue", "button small")}
+      </div>`
   );
   filterTopics();
 }
@@ -458,13 +470,13 @@ function filterTopics() {
 
 function taste() {
   const groups = [
-    ['Depth', DEPTHS, 'depth'],
-    ['Presentation style', STYLES, 'style'],
-    ['Takeaway focus', PRACTICALITY, 'practical'],
+    ['Session depth', DEPTHS, 'depth'],
+    ['Coaching style', STYLES, 'style'],
+    ['Action focus', PRACTICALITY, 'practical'],
   ];
   frame(
-    `<h1 class="heading">What makes a great show for you?</h1>
-    <p class="body">Keep these settings or choose one option in each group.</p>
+    `<h1 class="heading">How should your coach work with you?</h1>
+    <p class="body">Choose your depth, style, and action focus.</p>
     <div class="taste-groups">
       ${groups.map(([label, items, group]) => `<section class="taste-section">
         <h2 class="heading">${label}</h2>
@@ -472,9 +484,9 @@ function taste() {
       </section>`).join('')}
     </div>
     <details class="delivery-accordion qualifier" ${profile.frustrations.length ? 'open' : ''}>
-      <summary class="body">What makes learning harder? (Optional)</summary>
+      <summary class="body">What’s slowing your progress right now? (Optional)</summary>
       <div class="accordion-body">
-        <p class="body meta">Pick one challenge so we can tailor the episodes to it. Tap again to clear.</p>
+        <p class="body meta">Choose one blind spot. Tap again to clear.</p>
         ${choices(FRUSTRATIONS, 'frustrations', 'option-grid frustration-grid')}
       </div>
     </details>`,
@@ -483,26 +495,26 @@ function taste() {
 }
 
 function scheduleHint() {
-  if (!profile.duration && !profile.routine) return 'Choose a length and a routine to set your delivery time.';
-  if (!profile.duration) return 'Choose an episode length to continue.';
-  if (!profile.routine) return 'Choose a routine to set your delivery time.';
-  return profile.time ? 'We’ll have your episode ready by this time.' : 'Enter a delivery time to continue.';
+  if (!profile.duration && !profile.routine) return 'Choose a session length and daily cue to set your delivery time.';
+  if (!profile.duration) return 'Choose a session length to continue.';
+  if (!profile.routine) return 'Choose a daily cue to set your delivery time.';
+  return profile.time ? 'Your daily coaching session will be ready by this time.' : 'Enter a delivery time to continue.';
 }
 
 function schedule() {
   const lengths = DURATIONS.map((id) => ({ id, label: id + ' minutes' }));
   frame(
     `<h1 class="heading">When do you want to listen?</h1>
-    <p class="body">Choose an episode length and a listening routine to continue.</p>
+    <p class="body">Pick a session length and daily moment that fits your schedule.</p>
     <section class="taste-section">
-      <h2 class="heading">Episode length</h2>
+      <h2 class="heading">Session length</h2>
       ${choices(lengths, 'duration', 'option-grid')}
     </section>
     <section class="taste-section">
       <h2 class="heading">Listening routine</h2>
       ${choices(ROUTINES, 'routine', 'option-grid routine-grid')}
     </section>
-    <div class="field"><label class="body" for="time">Preferred delivery time · ${esc(profile.timezone.replaceAll("_", " "))}</label>
+    <div class="field"><label class="body" for="time">Preferred listening time · ${esc(profile.timezone.replaceAll("_", " "))}</label>
       <input class="body" id="time" type="time" required ${profile.routine ? "" : "disabled"} value="${esc(profile.time)}">
       <span class="body meta" id="schedule-hint" role="status">${scheduleHint()}</span>
     </div>`,
@@ -515,14 +527,14 @@ function focusPrompt() {
   const remaining = Math.max(0, PROMPT_MIN_LENGTH - count);
   const [first, second = first, third = first] = selectedTopics();
   const prompts = [
-    `How can I use ${first.label.toLowerCase()} in my daily life?`,
-    `What’s a common mistake people make with ${second.label.toLowerCase()}?`,
-    `Show me a real example of ${third.label.toLowerCase()} in action.`,
-    `What’s changing in ${first.label.toLowerCase()} that I should know about?`,
+    `Give me a 5-minute daily drill to build real skill in ${first.label.toLowerCase()}.`,
+    `What’s the #1 professional challenge most people face in ${second.label.toLowerCase()}?`,
+    `Teach me one key principle for ${third.label.toLowerCase()} I can apply today.`,
+    `Help me weigh the pros and cons of a real work decision involving ${first.label.toLowerCase()}.`,
   ];
   frame(
     `<h1 class="heading">What’s one decision, skill, or problem on your mind this month?</h1>
-    <p class="body">Choose a starting point or write your own.</p>
+    <p class="body">Choose a coaching starting point or describe your exact situation.</p>
     <div class="starter-prompts">
       ${prompts.map(prompt => `<button type="button" class="body choice" data-act="starter" aria-pressed="${profile.focusPrompt === prompt}">${esc(prompt)}</button>`).join('')}
     </div>
@@ -532,8 +544,8 @@ function focusPrompt() {
         <input class="body" id="listener-name" type="text" maxlength="60" value="${esc(profile.listenerName)}" placeholder="e.g., Sarah" autocomplete="given-name">
       </div>
       <div class="field">
-        <label class="body" for="focus-prompt">Your focus <span class="meta">(required)</span></label>
-        <textarea class="body" id="focus-prompt" rows="3" maxlength="${PROMPT_MAX_LENGTH}" placeholder="e.g., Deciding whether to hire our first sales lead or keep doing founder-led sales through Q2...">${esc(profile.focusPrompt)}</textarea>
+        <label class="body" for="focus-prompt">What’s one decision, skill, or problem on your mind this month? <span class="meta">(required)</span></label>
+        <textarea class="body" id="focus-prompt" rows="3" maxlength="${PROMPT_MAX_LENGTH}" placeholder="e.g., Deciding whether to hire our first sales lead or keep doing founder-led sales through Q2—and where my delegation blind spots are...">${esc(profile.focusPrompt)}</textarea>
         <div class="prompt-meta body meta">
           <span id="prompt-counter" class="${remaining === 0 ? 'counter-ready' : ''}">${
             remaining === 0 ? `${count} characters · Ready ✓` : `${count} / ${PROMPT_MIN_LENGTH} min characters (${remaining} more)`
@@ -542,7 +554,7 @@ function focusPrompt() {
       </div>
     </section>
     `,
-    nextButton('See my episode ideas →'),
+    nextButton('See my session ideas →'),
   );
 }
 
@@ -560,11 +572,11 @@ function loadConcepts() {
   const status = app.querySelector('.concept-count');
   const actions = app.querySelector('.actions');
   const topics = selectedTopics().map(topic => topic.id === 'artificial-intelligence' ? 'AI' : topic.label);
-  const style = STYLES.find(item => item.id === profile.style)?.label || 'Clear and concise';
+  const style = STYLES.find(item => item.id === profile.style)?.label || 'Direct & tactical';
   const messages = [
-    `Pulling from ${topics.join(' & ')}…`,
-    `Matching ${style.replace(' and ', ' & ')} pacing…`,
-    `Fitting each episode into ${profile.duration} minutes…`,
+    `Targeting blind spots in ${topics.join(' & ')}…`,
+    `Structuring ${style} coaching cadence…`,
+    `Calibrating ${profile.duration}-minute action drill…`,
   ];
   let index = 0;
   status.textContent = messages[index];
@@ -630,10 +642,11 @@ function loadConcepts() {
 
 function tasteTest() {
   frame(
-    `<h1 class="heading">Which episode would you actually listen to?</h1>
-    <p class="body">Choose up to three ideas for your show.</p>
+    `<h1 class="heading">Which coaching session would you actually listen to?</h1>
+    <!--<h1 class="heading">Which coaching session would you start with tomorrow?</h1>-->
+    <p class="body">Choose up to three concepts. PodForMe learns what sounds interesting to you.</p>
     <p class="body meta concept-count" role="status"></p>
-    <div class="stack-options concept-grid" role="group" aria-label="Episode ideas"></div>`,
+    <div class="stack-options concept-grid" role="group" aria-label="Coaching session ideas"></div>`,
   );
   if (state.conceptOptions) showConcepts();
   else loadConcepts();
@@ -697,10 +710,10 @@ function emailStep() {
   validPhone = isValidPhone(phoneDraft);
   */
   frame(
-    `<h1 class="heading">Your first three episode ideas</h1>
+    `<h1 class="heading">Your first three coaching sessions</h1>
     <ol class="body episode-outline">${episodeOutline().map(title => '<li>' + esc(title) + '</li>').join('')}</ol>
-    <h2 class="heading">Save your show</h2>
-    <p class="body">Next, we’ll save your show and open your Episode 1 preview right here${state.previewEmail ? ' (plus email you a backup link)' : ''}.</p>
+    <h2 class="heading">Save your coaching plan</h2>
+    <p class="body">Lock in your first three sessions and open Session 1 right here${state.previewEmail ? ' (we\'ll email you a backup link)' : ''}.</p>
     <section class="primary-card email-card">
       <div class="field">
         <label class="body" for="lead-email">Email address</label>
@@ -709,28 +722,28 @@ function emailStep() {
       </div>
       ${state.followups ? `<label class="body consent">
         <input type="checkbox" id="followups" ${followups ? 'checked' : ''}>
-        <span>Email me reminders, listening tips, and offers. I can opt out anytime.</span>
+        <span>Email me session reminders, coaching drills, and offers. I can opt out anytime.</span>
       </label>` : ''}
     </section>`,
-    nextButton('See my custom show →'),
+    nextButton('Build my custom session →'),
   );
 }
 
 function generationStages() {
   const picks = selectedTopics();
   const topicSummary = picks.map((t) => t.label).join(', ');
-  const styleLabel = STYLES.find((s) => s.id === profile.style)?.label.toLowerCase() || 'clear and concise';
+  const styleLabel = STYLES.find((s) => s.id === profile.style)?.label.toLowerCase() || 'direct & tactical';
   return [
-    `Mapping your ${picks.length} ${picks.length === 1 ? 'topic' : 'topics'} (${topicSummary})`,
-    'Drafting Episode 1 outline around your focus prompt',
-    `Calibrating ${styleLabel} voice & ${profile.duration}-minute pacing`,
+    `Mapping your blind spots in ${topicSummary}`,
+    'Structuring Session 1 around your focus prompt',
+    `Calibrating ${styleLabel} coaching & ${profile.duration}-minute drill`,
   ];
 }
 
 function generate() {
   if (state.preview?.status === 'failed') {
     frame(
-      `<h1 class="heading">We couldn’t finish your show.</h1>
+      `<h1 class="heading">We couldn’t finish your coaching plan.</h1>
       <p class="body">${esc(state.preview.error)}</p>`,
       button('Try again', 'retry', 'button full'),
     );
@@ -740,13 +753,13 @@ function generate() {
   generationStep = 0;
   const stages = generationStages();
   frame(`<div class="generation-stage">
-    <h1 class="heading">Building your custom 2027 show…</h1>
-    <p class="body">Tailoring Episode 1 to your topics, routine, and focus prompt.</p>
+    <h1 class="heading">Designing your 2027 coaching syllabus…</h1>
+    <p class="body">Tailoring Session 1 and your same-day drill to your goals and focus prompt.</p>
     ${profile.focusPrompt ? `<p class="body meta generation-echo">“${esc(profile.focusPrompt)}”</p>` : ''}
     <div class="primary-card generation-list body" role="status">
       ${stages.map((label) => `<div><span class="marker" aria-hidden="true"></span><span>${esc(label)}</span></div>`).join('')}
     </div>
-    <div class="research-sources">${sourceList(state.preview?.sources, 'Research sources')}</div>
+    <div class="research-sources">${sourceList(state.preview?.sources, 'Primary research sources')}</div>
   </div>`);
   updateGeneration();
 }
@@ -779,6 +792,7 @@ function previewEpisode() {
     ...state.preview.content.episodes[0],
     id: 'personal-preview',
     preview: true,
+    actionPrompt: state.preview.content.actionPrompt,
     audio: state.preview.audio,
     sources: state.preview.sources,
   };
@@ -791,17 +805,21 @@ function pricingBreakdown() {
   return { monthly, totalCents: planPrices(state.offer)[checkoutBilling], suffix: monthly ? '/mo' : '/yr' };
 }
 
+function checkoutButtonLabel(p) {
+  return 'Start coaching · ' + formatMoney(p.totalCents) + ' due today';
+}
+
 function checkoutActions() {
   const p = pricingBreakdown();
-  return `${button('Start my show · ' + formatMoney(p.totalCents) + ' due today', 'pay', 'button full')}
+  return `${button(checkoutButtonLabel(p), 'pay', 'button full')}
     <p class="body meta action-note">${planTerms(state.offer)}</p>
-    ${state.canReturnToGift ? '<button class="body link-button" data-act="gift-return">Return to my show</button>' : ''}`;
+    ${state.canReturnToGift ? '<button class="body link-button" data-act="gift-return">Return to my coaching plan</button>' : ''}`;
 }
 
 function checkout() {
   const show = state.preview.content;
   if (state.gift) {
-    const term = state.passMonths ? state.passMonths + '-month Gift Pass' : '14-day gift';
+    const term = state.passMonths ? state.passMonths + '-month Coaching Pass' : '14-day coaching pass';
     frame(`<h1 class="heading">Your ${term}</h1>
       <p class="body">No card or automatic renewal. After the gift, the standard rate is ${rateText()}.</p>
       ${offerPreview(show.cover, previewEpisode())}
@@ -813,32 +831,83 @@ function checkout() {
   const topics = selectedTopics();
   const topic = topics[0]?.label || goal?.label || 'daily';
   const review = GOAL_REVIEWS[profile.goal];
+    const depthLabel = DEPTHS.find((item) => item.id === profile.depth)?.label || 'Balanced explanation';
+  const styleLabel = STYLES.find((item) => item.id === profile.style)?.label || 'Clear and concise';
+  const practicalLabel = PRACTICALITY.find((item) => item.id === profile.practical)?.label || 'Practical application';
+  const deliveryTime = formatClock(profile.time);
+
   const deliveryEmail = state.paymentEmail || profile.email;
+  const p = pricingBreakdown();
+  const topicText = topics.map((item) => item.label).join(', ') || 'Decision-making, History, Productivity';
+  const routine = ROUTINES.find((item) => item.id === profile.routine) || ROUTINES[0];
   frame(
     `${state.reactivation ? '<p class="body">Your Founding Advocate rate is locked.</p>' : ''}
     <div class="activation-cart">
       <header class="cart-header">
-        <h1 class="heading">Your 2027 ${esc(topic)} show is ready</h1>
-        <p class="body">${esc(show.name)} · ${profile.duration} min/day at ${esc(formatClock(profile.time))}</p>
+        <h1 class="heading">Your 2027 personal coach is ready</h1>
+        <p class="body meta">${esc(goal.label)}, ${profile.duration} minutes each ${esc(ROUTINES.find(item => item.id === profile.routine)?.id.toLowerCase())} at ${esc(formatClock(profile.time))}.</p>
       </header>
-      <section class="primary-card cart-preview-card" aria-label="Episode 1 preview">
+      <section class="primary-card cart-preview-card" aria-label="Session 1 preview">
+        <p class="body">${esc(show.name)}</p>
         ${offerPreview(show.cover, previewEpisode())}
-        <details class="summary-accordion">
-          <summary class="body">Your show preferences</summary>
-          <dl class="summary-details body">
-            <div><dt>Goal</dt><dd>${esc(goal?.label || '')}</dd></div>
-            <div><dt>Topics</dt><dd>${esc(topics.map(item => item.label).join(', '))}</dd></div>
-            <div><dt>Focus</dt><dd>${esc(profile.focusPrompt)}</dd></div>
-            <div><dt>Style</dt><dd>${esc(STYLES.find(item => item.id === profile.style)?.label || '')}</dd></div>
-          </dl>
-        </details>
       </section>
+
+      <details class="primary-card summary-accordion" open>
+        <summary class="summary-row">
+          <span class="heading">${esc(show.name)}<br>Daily ${profile.duration}-min session</span>
+          <span class="body summary-price" data-plan-price>${formatMoney(p.totalCents)}${p.suffix}</span>
+        </summary>
+        <dl class="summary-details body">
+          <ul class="body benefit-list">
+            <li><strong>Tailored to your blind spots:</strong> daily sessions built around your goal and monthly challenge</li>
+            <!--<li><strong>Progressive, not random:</strong> every session builds on yesterday’s and adapts to your Useful / Skip feedback</li>-->
+            <li><strong>Actionable in ${profile.duration} minutes:</strong> ends with a same-day drill plus verified sources</li>
+            <li><strong>Listen: </strong> Apple Podcasts and podforme.com</li>
+          </ul>
+        </dl>
+
+        <dl class="summary-details body">
+          <div><dt>Goal</dt><dd>${esc(goal.label)}</dd></div>
+          <div><dt>Topics</dt><dd>${esc(topicText)}</dd></div>
+          ${profile.focusPrompt ? `<div><dt>Your focus</dt><dd>“${esc(profile.focusPrompt)}”</dd></div>` : ''}
+          <div><dt>Style</dt><dd>${esc(depthLabel)} · ${esc(styleLabel)} · ${esc(practicalLabel)}</dd></div>
+          <div><dt>Schedule</dt><dd>${profile.duration} minutes · ${esc(routine.label)} · ${esc(deliveryTime)}</dd></div>
+          <div><dt data-plan-label>${p.monthly ? 'Monthly' : 'Annual'} plan</dt><dd data-plan-price>${formatMoney(p.totalCents)}${p.suffix}</dd></div>
+          <div class="summary-total"><dt>Due today</dt><dd data-plan-total>${formatMoney(p.totalCents)}</dd></div>
+        </dl>
+      </details>
+
+      <section class="risk-banner" aria-label="Refund guarantee">
+        <span class="shield-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" class="icon"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/><path d="M9.5 12.2l1.8 1.8 3.7-4"/></svg>
+        </span>
+        <div>
+          <h2 class="heading">14-day full refund. Cancel in one click.</h2>
+          <p class="body">Listen for two weeks. If your personal audio coach doesn’t earn a spot in your day, email us or click cancel in settings for a full refund.</p>
+        </div>
+      </section>
+
       ${planCards(state.offer, checkoutBilling)}
-      ${review ? `<figure class="proof-quote" aria-label="Listener review">
-        <blockquote class="body">“${esc(review.quote)}”</blockquote>
-        <figcaption class="body meta">${esc(review.author)} · ${esc(review.context)}</figcaption>
-      </figure>` : ''}
-      <p class="body meta">Use ${esc(deliveryEmail)} to sign in after checkout.</p>
+
+      <figure class="primary-card proof-quote" aria-label="Listener review">
+      <figcaption class="body meta"><strong>${esc(review.author)}</strong> · ${esc(review.context)}</figcaption>
+      <blockquote class="body">“${esc(review.quote)}”</blockquote>
+      <p class="body meta proof-badge">${esc(review.badge)}</p>
+      </figure>
+
+       <section class="primary-card final-summary" aria-label="Order summary">
+        <dl class="summary-details body">
+          <div><dt data-coach-label>${p.monthly ? 'Monthly' : 'Annual'} coach</dt><dd data-plan-price>${formatMoney(p.totalCents)}${p.suffix}</dd></div>
+          <div class="summary-total">
+            <dt>Total due today</dt>
+            <dd><span data-plan-total>${formatMoney(p.totalCents)}</span> <span class="meta" data-plan-renewal>(${p.monthly ? 'renews monthly' : 'renews in 12 months'} · cancel anytime)</span></dd>
+          </div>
+        </dl>
+        <p class="body delivery-row">
+          <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>
+          <span class="body meta">Use ${esc(deliveryEmail)} to sign in after checkout.</span>
+        </p>
+      </section>
     </div>`,
     checkoutActions(),
   );
@@ -959,15 +1028,15 @@ function editTopics() {
   const dialog = document.createElement('dialog');
   dialog.className = 'topic-editor';
   dialog.setAttribute('aria-labelledby', 'edit-heading');
-  dialog.innerHTML = `<h2 class="heading" id="edit-heading">Your topics</h2>
-    <p class="body">Choose up to ${LIBRARY_TOPIC_LIMIT} topics for future episodes.
+  dialog.innerHTML = `<h2 class="heading" id="edit-heading">Your focus areas</h2>
+    <p class="body">Choose up to ${LIBRARY_TOPIC_LIMIT} focus areas for future sessions.
       <span class="topic-count" role="status">${ids.length} of ${LIBRARY_TOPIC_LIMIT} selected</span>
     </p>
     ${topicPicker()}
     <div class="body live-error" role="alert"></div>
     <div class="actions">
       ${button('Cancel', 'cancel-topics', 'button secondary')}
-      ${button('Save topics', 'save-topics')}
+      ${button('Save focus areas', 'save-topics')}
     </div>`;
   dialog.dataset.version = version;
   dialog.addEventListener('close', () => {
@@ -987,9 +1056,9 @@ async function saveTopics() {
     const next = await api('/api/topics', { topics: topicDraft, version: Number(dialog.dataset.version) });
     dialog.close();
     apply(next);
-    if (next.library.topics.version) app.querySelector('[aria-label="Coming up"]')?.remove();
+    if (next.library.topics.version) app.querySelector('[aria-label="Up next in your syllabus"]')?.remove();
     app.querySelector('.library-topics').textContent = topicLabels(next.library.topics.ids);
-    app.querySelector('.topic-status').textContent = 'Topics saved for future episodes.';
+    app.querySelector('.topic-status').textContent = 'Focus areas saved for future sessions.';
   } catch (problem) {
     showError(problem.message, dialog);
     if (problem.status === 409) {
@@ -1076,15 +1145,18 @@ function refreshGiftCard() {
   if (markup) app.querySelector('.listening')?.insertAdjacentHTML('afterend', markup);
 }
 
-async function shareClip(id) {
+async function shareClip(id, gift = true) {
   const dialog = document.createElement('dialog');
   dialog.className = 'topic-editor';
   dialog.innerHTML = `<h2 class="heading">Share your clip</h2>
-    <p class="body">Create a public 30-second clip with your show name and first name, if provided. Your private feed stays private.</p>
+    <p class="body">${gift
+      ? 'Create a public 30-second clip with your show name and first name, if provided. Your private feed stays private.'
+      : 'Anyone with the link can hear the first minute and see the title, takeaway, action prompt and source links.'}</p>
     <button class="body button" data-act="publish-clip">Create public clip</button>
     <button class="body link-button" data-act="close-share">Close</button>
     <div class="body share-result" role="status"></div>`;
   dialog.dataset.episode = id;
+  dialog.dataset.gift = String(gift);
   dialog.addEventListener('close', () => dialog.remove(), { once: true });
   app.append(dialog);
   dialog.showModal();
@@ -1095,12 +1167,15 @@ async function publishClip(button) {
   button.disabled = true;
   const result = dialog.querySelector('.share-result');
   try {
-    const { url, minutes } = await api('/api/share', { episode: dialog.dataset.episode });
+    const gift = dialog.dataset.gift === 'true';
+    const { url, minutes, sources } = await api(gift ? '/api/share' : '/api/episode-share', { episode: dialog.dataset.episode });
     result.replaceChildren();
     const message = document.createElement('textarea');
     message.rows = 6;
     message.setAttribute('aria-label', 'Edit your share message');
-    message.value = 'I’ve been listening to a ' + minutes + '-minute daily podcast generated just for what I’m trying to learn right now. This clip stood out—you can try your own free for 14 days (and we each get a month free if you stick with it): ' + url;
+    message.value = gift
+      ? 'I’ve been using a ' + minutes + '-minute daily audio coach built around my goals and blind spots. This session stood out—you can build your own coaching plan free for 14 days (and we each get a month free if you stick with it): ' + url
+      : 'Here’s a minute from today’s briefing on PodForMe. ' + url;
     const field = document.createElement('input');
     field.value = url;
     field.readOnly = true;
@@ -1113,6 +1188,20 @@ async function publishClip(button) {
       catch { message.select(); }
     });
     result.append(message, field, copy);
+    if (sources?.length) {
+      const creator = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = 'Thank a source author';
+      creator.append(summary);
+      for (const source of sources) {
+        const draft = document.createElement('textarea');
+        draft.rows = 4;
+        draft.setAttribute('aria-label', 'Message for the author of ' + source.title);
+        draft.value = 'Your post “' + source.title + '” inspired today’s brief. Here’s the one-minute clip. ' + url;
+        creator.append(draft);
+      }
+      result.append(creator);
+    }
     if (navigator.share) {
       const share = document.createElement('button');
       share.className = 'body button secondary';
@@ -1144,14 +1233,14 @@ async function refreshLibrary() {
     if (current?.status !== previous?.status || current?.id !== previous?.id) {
       const audio = app.querySelector('audio');
       if (audio && !audio.paused) {
-        app.querySelector('.episode-update').textContent = 'Your new episode is ready.';
+        app.querySelector('.episode-update').textContent = 'Your new coaching session is ready.';
         audio.addEventListener('ended', () => navigate('activation', true), { once: true });
         return;
       }
       navigate('activation', true);
     } else {
       if (current?.status === 'generating') {
-        refreshSources(previous.sources, current.sources, 'Research for your next episode');
+        refreshSources(previous.sources, current.sources, 'Research for your next session');
       }
       pollTimer = setTimeout(refreshLibrary, current?.status === 'generating' ? 3000 : 60000);
     }
@@ -1166,9 +1255,10 @@ async function refreshLibrary() {
 function privacy() {
   app.innerHTML = `${header()}<main class="privacy-panel">
     <h1 class="heading">Privacy and data</h1>
+    <p class="body">Subscriptions fund PodForMe. Your goals stay out of ad profiles.</p>
     <p class="body">Your choices and preview are saved in a private session on this browser. We use your email for your preview link, delivery, sign-in and account access. You can opt out of follow-ups at any time.</p>
     <p class="body">Optional analytics are off by default. We keep operational records for preview generation and recovery. Optional analytics exclude your email, transcripts and source content.</p>
-    <label class="body consent"><input id="analytics-consent" type="checkbox" ${state.consent ? 'checked' : ''}><span>Allow optional product analytics for funnel and listening measurement.</span></label>
+    <label class="body consent"><input id="analytics-consent" type="checkbox" ${state.consent ? 'checked' : ''}><span>Allow optional product analytics to improve PodForMe.</span></label>
     <section class="section-divider">
       <h2 class="heading">Delete your data</h2>
       <p class="body">Remove this session, its generated preview and analytics.</p>
@@ -1494,7 +1584,7 @@ async function transition(action) {
   const generateButton = screen === 'email' && action === 'next' && app.querySelector('[data-act="next"]');
   if (generateButton) {
     generateButton.disabled = true;
-    generateButton.textContent = 'Saving your show…';
+    generateButton.textContent = 'Saving your coaching plan…';
   }
   saving = true;
   clearTimeout(saveTimer);
@@ -1585,7 +1675,7 @@ async function transition(action) {
     saving = false;
     if (submit) submit.disabled = false;
     if (generateButton?.isConnected) {
-      generateButton.textContent = 'See my custom show →';
+      generateButton.textContent = 'Build my custom session →';
       updateContinue();
     }
   }
@@ -1681,11 +1771,18 @@ app.addEventListener('click', async (event) => {
   }
 */
   if (act === 'checkout-plan') {
+    if (checkoutBilling === value) return;
     checkoutBilling = value;
-    app.querySelectorAll('[data-act="checkout-plan"]').forEach(card => {
-      card.setAttribute('aria-pressed', String(card === element));
-    });
-    app.querySelector('.actions').innerHTML = checkoutActions();
+    const p = pricingBreakdown();
+    const label = p.monthly ? 'Monthly' : 'Annual';
+    app.querySelectorAll('[data-act="checkout-plan"]').forEach(card =>
+      card.setAttribute('aria-pressed', String(card === element)));
+    app.querySelector('[data-plan-label]').textContent = label + ' plan';
+    app.querySelector('[data-coach-label]').textContent = label + ' coach';
+    app.querySelectorAll('[data-plan-price]').forEach(node => node.textContent = formatMoney(p.totalCents) + p.suffix);
+    app.querySelectorAll('[data-plan-total]').forEach(node => node.textContent = formatMoney(p.totalCents));
+    app.querySelector('[data-plan-renewal]').textContent = '(' + (p.monthly ? 'renews monthly' : 'renews in 12 months') + ' · cancel anytime)';
+    app.querySelector('[data-act="pay"]').textContent = checkoutButtonLabel(p);
     return;
   }
   if (act === 'gift-return') {
@@ -1704,6 +1801,7 @@ app.addEventListener('click', async (event) => {
     return;
   }
   if (act === 'share-clip') return shareClip(value);
+  if (act === 'share-episode') return shareClip(value, false);
   if (act === 'close-share') return element.closest('dialog').close();
   if (act === 'publish-clip') return publishClip(element);
   if (act === 'edit-topics') return editTopics();
@@ -1750,12 +1848,12 @@ app.addEventListener('click', async (event) => {
       if (value === 'save') {
         element.textContent = updated.saved ? 'Saved' : 'Save';
         const saved = state.library.episodes.filter((ep) => ep.saved);
-        const section = app.querySelector('[aria-label="Saved episodes"]');
+        const section = app.querySelector('[aria-label="Saved sessions"]');
         section?.remove();
         if (saved.length) {
           const list = episodeList(
             { cover: state.library.show.cover, episodes: saved },
-            'Saved episodes',
+            'Saved sessions',
             id,
           );
           app.querySelector('.show-card').insertAdjacentHTML('afterend', list);
@@ -1980,11 +2078,21 @@ async function openSession() {
     apply(await api('/api/session' + location.search));
 
     // Paid-ad stripped entry: /start?goal=skill pre-selects goal and auto-skips to Topics
-    if (location.pathname === '/start' && goalParam && !state.locked && !state.library) {
+    const campaign = params.get('utm_campaign');
+    const campaignTopic = goalParam === 'career' && (Object.hasOwn(launchSamples, campaign)
+      ? launchSamples[campaign]
+      : campaign === 'deadlines' && { topic: 'management', prompt: 'How do we spot conflicting deadlines before our next product launch?' });
+    if (location.pathname === '/start' && goalParam && !state.locked && !state.library &&
+        !(campaignTopic && state.started)) {
       adMode = true;
       if (!state.started) {
         state = await api('/api/start', {});
         track('funnel_started');
+        if (campaignTopic && !profile.topics.length) {
+          profile.topics = [campaignTopic.topic];
+          profile.duration = campaign === 'deadlines' ? 10 : 5;
+          profile.focusPrompt = campaignTopic.prompt;
+        }
       }
       profile.goal = goalParam;
       switcherGoal = goalParam;

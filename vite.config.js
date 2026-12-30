@@ -67,6 +67,9 @@ export default {
     },
   ],
   build: {
+    rolldownOptions: {
+      input: [resolve(publicRoot, 'index.html'), resolve(publicRoot, 'interviews.html')],
+    },
     outDir: resolve(projectRoot, 'dist'),
     emptyOutDir: true,
   },

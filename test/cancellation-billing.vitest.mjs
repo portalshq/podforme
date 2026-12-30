@@ -7,6 +7,7 @@ const { stripeClient } = vi.hoisted(() => ({
   stripeClient: {
     subscriptions: { retrieve: vi.fn() },
     billingPortal: { sessions: { create: vi.fn() } },
+    invoicePayments: { list: vi.fn() },
     refunds: { list: vi.fn() },
   },
 }));
@@ -34,7 +35,8 @@ Object.assign(process.env, {
 });
 
 const { db, hash, orderFor, session } = await import('../src/store.mjs');
-const { cancellationFor, manageBilling, refreshCancellation } = await import('../src/billing.mjs');
+const { cancellationFor, manageBilling, refreshCancellation, reconcileLaunch } = await import('../src/billing.mjs');
+const { launchTotals } = await import('../src/launch-totals.mjs');
 const { authenticated } = await import('../src/login.mjs');
 const { saveCancellationReason } = await import('../src/cancellation.mjs');
 
@@ -77,7 +79,8 @@ beforeEach(async () => {
   await db.prepare('UPDATE cancellation_feedback SET reason_code=?,note=NULL').run('too_generic_or_shallow');
   stripeClient.subscriptions.retrieve.mockResolvedValue(subscription);
   stripeClient.billingPortal.sessions.create.mockImplementation(async ({ return_url }) => ({ url: return_url }));
-  stripeClient.refunds.list.mockResolvedValue({ data: [] });
+  stripeClient.invoicePayments.list.mockReturnValue([{ payment: { type: 'payment_intent', payment_intent: 'pi_fixture' } }]);
+  stripeClient.refunds.list.mockReturnValue([]);
 });
 
 await db.prepare(
@@ -143,15 +146,14 @@ describe('Stripe cancellation confirmation', () => {
   });
 
   it('shows a refund only when Stripe reports a pending or succeeded USD refund', async () => {
-    stripeClient.refunds.list.mockResolvedValue({
-      data: [
+    stripeClient.refunds.list.mockReturnValue([
         { id: 're_failed', status: 'failed', amount: 999, currency: 'usd' },
         { id: 're_pending', status: 'pending', amount: 999, currency: 'usd' },
-      ],
-    });
+    ]);
     const confirmation = await refreshCancellation(await session('listener'));
     expect(confirmation).toMatchObject({ kind: 'refund', amount: 999 });
-    expect(stripeClient.refunds.list).toHaveBeenCalledWith({ invoice: 'in_fixture', limit: 100 });
+    expect(stripeClient.invoicePayments.list).toHaveBeenCalledWith({ invoice: 'in_fixture', status: 'paid', limit: 100 });
+    expect(stripeClient.refunds.list).toHaveBeenCalledWith({ payment_intent: 'pi_fixture', limit: 100 });
     expect(await orderFor('listener')).toMatchObject({ refund_id: 're_pending', refund_amount: 999 });
   });
 
@@ -162,5 +164,23 @@ describe('Stripe cancellation confirmation', () => {
       message: 'Your subscription is still active.',
     });
     expect(await cancellationFor(await session('listener'))).toBeNull();
+  });
+
+  it('subtracts partial refunds once across repeated launch checks', async () => {
+    await db.prepare('INSERT INTO launch_payments(invoice,order_id,collected,annual,received) VALUES(?,?,?,?,?)')
+      .run('in_fixture', 'order_fixture', 999, 0, Date.now());
+    stripeClient.invoicePayments.list.mockReturnValue([
+      { payment: { type: 'payment_intent', payment_intent: 'pi_fixture' } },
+      { payment: { type: 'charge', charge: 'ch_fixture' } },
+    ]);
+    stripeClient.refunds.list.mockReturnValue([
+      { id: 're_partial', status: 'succeeded', amount: 200, currency: 'usd' },
+      { id: 're_pending', status: 'pending', amount: 100, currency: 'usd' },
+      { id: 're_failed', status: 'failed', amount: 699, currency: 'usd' },
+    ]);
+    await reconcileLaunch();
+    await reconcileLaunch();
+    expect(stripeClient.refunds.list).toHaveBeenCalledWith({ charge: 'ch_fixture', limit: 100 });
+    expect(await launchTotals(db)).toMatchObject({ collected_after_refunds_cents: 699, remaining_cents: 49301 });
   });
 });

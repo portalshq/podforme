@@ -1,0 +1,35 @@
+Imagine your team just made a task twice as fast. Everyone in the review is happy. Then someone asks a question that changes the room. Who actually got faster?
+
+You're building a scheduling tool for small clinics. Your goal this quarter is to help a new receptionist book a first appointment without having to interrupt a colleague. The team has just released a keyboard shortcut. Booking time is down. It looks like a win.
+
+You open the recording of a first appointment. The receptionist types a name, sees two appointment types that sound nearly identical, and stops. She waves someone over. They spend a minute choosing the right one. Then she clicks save.
+
+The shortcut didn't enter the picture.
+
+This is a fictional example of a problem Tim Herbig raised in Product Practice. A strategy can name a very specific audience while the evidence behind it describes a much broader group. In another issue, he explored what people can learn from interviews run by artificial intelligence and where they need evidence from behavior.
+
+Let's connect those two ideas in a short exercise you can do before your next product review.
+
+First, write down the exact person and the moment you wanted to improve. For our clinic, it's a receptionist making a first booking. A long-time receptionist covering a new office might also qualify if the appointment types differ. Ask the clinic which part of the task is new.
+
+Next, ask who generated the data on your chart. The chart counts appointments. One experienced receptionist could book fifty visits in a week. A new colleague can only make a first booking once. You could have hundreds of bookings and just two examples of the situation you're trying to understand.
+
+The fastest way to make that visible is to replace the chart with a short table. Put each person on one row. Add a column for their first attempt, one for whether someone stepped in, and one for what happened next. For this exercise, a completed booking with help belongs in its own column.
+
+Now imagine you notice that every first booking took a little longer after your update. Should you remove the shortcut?
+
+Hold on. A longer first booking might mean someone spent more time checking that the appointment was right. If they did it independently and chose correctly, that could be an improvement. If they waited for someone to answer a question, that's a different signal.
+
+This is where a conversation can help. Ask the receptionist to describe what was going through her head when she paused. She might tell you that she understood both choices, but couldn't tell which one the patient had asked for. In that case, changing the labels could miss the issue entirely.
+
+A better next test might be a short example of how a patient describes each visit. Put that example beside each option in a prototype. Give a new colleague a fictional call to handle and watch what they do. Let them ask for help. Record when they do and what information they were missing.
+
+Imagine they pick the right option and finish on their own. That's an encouraging observation. Now try a case where the patient uses a different phrase. You want to know whether the example helped the receptionist understand the choice or simply gave them words to match.
+
+There is a good case for keeping the shortcut. The experienced staff might be saving enough time to take more calls. Give that benefit its own place in the review. Then ask whether it changes what you want to prioritize this quarter. Be explicit about the choice.
+
+Here's the exercise for your own team. Pick one number from your last product review. Write a sentence starting with, this number describes. Finish it with the people whose actions produced that number. Then write a second sentence starting with, this quarter we're trying to help.
+
+If the two sentences name different people, look for one example from the group you meant to serve. If you can't find one, make that your next research task.
+
+And if you're about to walk into that review, try a shorter version. Ask to see the first attempt from one person the strategy was written for. Then listen for the moment they needed help.

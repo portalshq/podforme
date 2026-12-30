@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Customer interviews · PodForMe</title>
+    <meta name="description" content="Practice a customer interview question and build a daily audio show around your next product decision.">
+    <link rel="stylesheet" href="/styles.css">
+    <style>
+      main.demo { width: min(100% - 40px, 540px); margin: 8vh auto; line-height: 1.5; }
+      .demo h1 { font-size: clamp(1.8rem, 6vw, 2.6rem); line-height: 1.12; margin: 24px 0; }
+      .demo p { color: var(--muted); margin: 18px 0; }
+      .demo audio { width: 100%; margin: 8px 0 0; }
+      .demo a { color: var(--text); }
+      .demo a.start { display: block; background: var(--accent); color: var(--accent-ink); padding: 14px; border-radius: var(--radius); text-align: center; font-weight: 650; text-decoration: none; margin-top: 28px; }
+    </style>
+  </head>
+  <body>
+    <main class="demo">
+      <a href="/">PodForMe</a>
+      <h1>Why did your customer abandon onboarding?</h1>
+      <audio controls preload="metadata" aria-label="Play the five-minute sample"></audio>
+      <p id="takeaway"></p>
+      <p id="sources"></p>
+      <p>Set your goal once. Get a new session every morning via private RSS. No daily prompts or ads.</p>
+      <a class="start" href="/start?goal=career&amp;utm_campaign=interviews&amp;utm_source=demo">Build my daily show</a>
+      <p id="price"></p>
+    </main>
+    <script type="module" src="/launch-page.js"></script>
+  </body>
+</html>

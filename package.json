@@ -25,6 +25,7 @@
     "@vercel/functions": "^4.0.8",
     "@vercel/oidc": "^6.0.8",
     "@vercel/oidc-aws-credentials-provider": "^4.0.8",
+    "@vercel/schedules": "^0.1.0",
     "google-auth-library": "^11.4.1",
     "stripe": "23.4.0",
     "ws": "8.20.1",

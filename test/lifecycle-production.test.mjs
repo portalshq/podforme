@@ -46,7 +46,7 @@ test('the in-process lifecycle task sends a due email without an HTTP request', 
     }
     assert.equal((await db.prepare("SELECT status FROM mail_queue WHERE kind='saved'").get()).status, 'sent');
     assert.equal(messages.length, 1);
-    assert.equal(messages[0].subject, 'Your History Episode 1 is saved');
+    assert.equal(messages[0].subject, 'Your History Session 1 is saved');
   } finally {
     await db.close();
     await rm(dir, { recursive: true, force: true });

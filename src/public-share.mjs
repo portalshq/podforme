@@ -1,15 +1,50 @@
-import { activeOrder, db } from './store.mjs';
+import { randomBytes } from 'node:crypto';
+import { activeOrder, db, publicSources } from './store.mjs';
+import { makeClip } from './clips.mjs';
 import { findShare } from './referral-events.mjs';
 import { standardRate, rewardLimit } from './catalog.mjs';
 import { escape } from './lifecycle.mjs';
+
+export async function publishEpisode(owner, id) {
+  if (typeof id !== 'string') return null;
+  const episode = await db.prepare("SELECT * FROM episodes WHERE id=? AND session_id=? AND status='ready'").get(id, owner);
+  if (!episode || episode.duration < 45) return null;
+  const lookup = db.prepare('SELECT token FROM episode_shares WHERE episode_id=?');
+  let share = await lookup.get(id);
+  if (!share) {
+    const audio = await makeClip(episode, 60);
+    await db.prepare('INSERT OR IGNORE INTO episode_shares VALUES(?,?,?)').run(id, randomBytes(32).toString('hex'), audio);
+    share = await lookup.get(id);
+  }
+  const origin = process.env.APP_ORIGIN ? new URL(process.env.APP_ORIGIN).origin : '';
+  const sources = publicSources(JSON.parse(episode.content)).slice(0, 4);
+  return { url: origin + '/c/' + share.token, sources };
+}
+
+function episodeCard(content, path) {
+  const episode = JSON.parse(content);
+  const { title, description, actionPrompt } = episode;
+  const links = publicSources(episode).slice(0, 4).map(({ title, url }) =>
+    `<li><a href="${escape(url)}" rel="noreferrer">${escape(title)}</a></li>`).join('');
+  return `<h1>${escape(title)}</h1>
+    <audio controls preload="metadata" src="${path}/audio"></audio>
+    <p>${escape(description)}<br>${escape(actionPrompt || '')}</p>
+    ${links ? '<ul>' + links + '</ul>' : ''}
+    <p>${standardRate} · Ad-free · Private RSS</p>
+    <a href="/start?utm_source=episode_clip">Build your own daily show</a>`;
+}
 
 export async function handlePublicShare(req, res, path) {
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; media-src 'self'; base-uri 'none'; frame-ancestors 'none'");
   const match = /^\/c\/([a-f0-9]{64})(\/audio)?$/.exec(path);
-  const share = match && ['GET', 'HEAD'].includes(req.method) && await findShare(match[1]);
-  if (!share || !(await activeOrder(share.sender))?.subscription) {
+  const token = match && ['GET', 'HEAD'].includes(req.method) && match[1];
+  const clip = token && await db.prepare(`SELECT e.session_id AS sender,e.content,s.audio FROM episode_shares s
+    JOIN episodes e ON e.id=s.episode_id WHERE s.token=? AND e.status='ready'`).get(token);
+  const share = clip || (token && await findShare(token));
+  const access = share && await activeOrder(share.sender);
+  if (!access || (!clip && !access.subscription)) {
     res.writeHead(404, { 'Content-Type': 'text/plain' });
     return res.end('This clip is unavailable.');
   }
@@ -30,17 +65,17 @@ export async function handlePublicShare(req, res, path) {
       'Content-Length': end - start + 1, ...(range ? { 'Content-Range': 'bytes ' + start + '-' + end + '/' + bytes.length } : {}) });
     return res.end(req.method === 'HEAD' ? undefined : bytes.subarray(start, end + 1));
   }
-  const name = share.first_name ? share.first_name + ' shared a clip from ' + share.show_name + ' with you.' : 'A listener shared a clip from ' + share.show_name + ' with you.';
+  const name = share.first_name ? share.first_name + ' shared a coaching clip from ' + share.show_name + ' with you.' : 'A member shared a coaching clip from ' + share.show_name + ' with you.';
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
   return res.end(req.method === 'HEAD' ? undefined : `<!doctype html><html lang="en"><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1"><title>Shared clip · PodForMe</title>
-    <style>body{font:18px/1.5 system-ui;color:#102443;background:#f4f7fc;width:min(90%,34rem);margin:8vh auto}audio{width:100%}a{display:inline-block;background:#1547ab;color:white;padding:.8em 1.2em;border-radius:.6em;text-decoration:none}</style>
-    <main><strong>PodForMe</strong><h1>${escape(name)}</h1><p>${escape(share.title)}</p>
-    <p>Hear the episode I just listened to—and build your own 14-day show free.</p>
+    <meta name="viewport" content="width=device-width,initial-scale=1"><title>Shared coaching clip · PodForMe</title>
+    <style>body{font:18px/1.5 system-ui;color:#102443;background:#f4f7fc;width:min(90%,34rem);margin:8vh auto}audio{width:100%}main>a{display:inline-block;background:#1547ab;color:white;padding:.8em 1.2em;border-radius:.6em;text-decoration:none}li{overflow-wrap:anywhere}</style>
+    <main><strong>PodForMe</strong>${clip ? episodeCard(clip.content, path) : `<h1>${escape(name)}</h1><p>${escape(share.title)}</p>
+    <p>Hear the coaching session I just finished—and build your own 14-day personal audio coach free.</p>
     <audio controls preload="none" src="${path}/audio"></audio>
-    <p>Play it below, then build your own daily show free for 14 days. After that, it’s the same flat rate for everyone—${standardRate}. Cancel anytime. Your gift ends automatically.</p>
-    <a href="/start?utm_source=shared_clip&amp;ref=${share.code}">Build my free show</a>
-    <p>Finish two episodes or subscribe and you each get a free month. Limit of ${rewardLimit} free months per year. A unique email and verified device or payment method are required.</p></main></html>`);
+    <p>Play it below, then build your own Curriculum of One free for 14 days. After that, it’s the same flat rate for everyone—${standardRate}. Cancel anytime. Your gift ends automatically.</p>
+    <a href="/start?utm_source=shared_clip&amp;ref=${share.code}">Build my free coaching plan</a>
+    <p>Finish two sessions or subscribe and you each get a free month. Limit of ${rewardLimit} free months per year. A unique email and verified device or payment method are required.</p>`}</main></html>`);
 }
 
 // Published notes are visible only while their owner has show access.

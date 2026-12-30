@@ -12,6 +12,8 @@ test('delivery, engagement, scoped links and referral redemption', async t => {
     DATA_DIR: dir, TURSO_DATABASE_URL: '', APP_ORIGIN: 'https://example.org', RESEND_API_KEY: 'test',
     RESEND_FROM: 'test@example.org', LIFECYCLE_EMAILS: '1', PUBLIC_REVIEW_URL: 'https://example.org/reviews',
     STRIPE_ANNUAL_PRICE_ID: 'price_year', TESTIMONIAL_DOMAIN: 'inbox.example.org', RESEND_WEBHOOK_SECRET: 'whsec_dGVzdA==',
+    STRIPE_ACCOUNT_ID: 'acct_test', STRIPE_SECRET_KEY: 'sk_test_fixture', STRIPE_WEBHOOK_SECRET: 'test',
+    OPENAI_API_KEY: 'test', EDITORIAL_PROVIDER: 'openai',
   });
   const { db, session, activeOrder, media } = await import('../src/store.mjs');
   const { day, captureDraft, episodeReady, deliverDue, listen, rateEpisode, stats, referral, redeemGift, getLink, sendPreviewBackup } =
@@ -61,7 +63,7 @@ test('delivery, engagement, scoped links and referral redemption', async t => {
   assert.equal(emails.length, 0);
   time += 60_000;
   await deliverDue();
-  assert.equal(emails[0].subject, 'Your History Episode 1 is saved');
+  assert.equal(emails[0].subject, 'Your History Session 1 is saved');
   assert.equal(emails[0].html, undefined);
   render('owner-preview');
   time += day - 60 * 60_000;
@@ -80,15 +82,15 @@ test('delivery, engagement, scoped links and referral redemption', async t => {
   assert.equal(emails.length, 3);
   assert.equal((await db.prepare("SELECT status FROM mail_queue WHERE kind='resume'").get()).status, 'skipped');
   const welcome = emails[2];
-  assert.match(welcome.text, /Play Episode 1/);
+  assert.match(welcome.text, /Play Session 1/);
   const urls = welcome.text.match(/\/listen\/[a-f0-9]{64}/g).slice(1, 4);
   urls.push(welcome.text.match(/\/listen\/[a-f0-9]{64}/)[0]);
   assert.equal((await getLink(urls[0].split('/').pop())).kind, 'play');
-  const visit = async (path, method = 'GET') => {
+  const visit = async (path, method = 'GET', headers = {}) => {
     const response = { headers: {}, setHeader(key, value) { this.headers[key] = value; },
       writeHead(status, headers) { this.status = status; Object.assign(this.headers, headers); },
       end(body) { this.body = body; } };
-    await handleLink({ method, headers: {} }, response, path, (key, value) => key + '=' + value);
+    await handleLink({ method, headers }, response, path, (key, value) => key + '=' + value);
     return response;
   };
   await sendPreviewBackup(s, 'owner-preview');
@@ -97,6 +99,21 @@ test('delivery, engagement, scoped links and referral redemption', async t => {
   const backupPath = new URL(backup.text.split('\n').at(-1)).pathname;
   assert.match((await visit(backupPath)).body, /Your free preview/);
   assert.equal((await visit(backupPath, 'POST')).status, 404);
+  const unpaid = await session('quiet');
+  await sendPreviewBackup(unpaid, 'quiet-preview');
+  const offerPath = new URL(emails.pop().text.split('\n').at(-1)).pathname;
+  const previewPage = await visit(offerPath);
+  assert.match(previewPage.body, /\$120 per year/);
+  assert.equal(previewPage.headers['Set-Cookie'], undefined);
+  const sameOrigin = { origin: 'https://example.org' };
+  assert.equal((await visit(offerPath, 'POST', { origin: 'https://other.example' })).status, 404);
+  assert.equal((await visit(offerPath, 'POST', { ...sameOrigin, cookie: 'pf_login=other' })).headers['Set-Cookie'], undefined);
+  const resumed = await visit(offerPath, 'POST', sameOrigin);
+  assert.equal(resumed.headers.Location, '/offer');
+  assert.equal(resumed.headers['Set-Cookie'], 'pf_session=quiet');
+  await db.prepare('UPDATE sessions SET rev=rev+1 WHERE id=?').run(unpaid.id);
+  assert.equal((await visit(offerPath, 'POST', sameOrigin)).status, 404);
+  assert.equal((await visit(backupPath, 'POST', sameOrigin)).status, 404);
   assert.equal((await visit(urls[0])).status, 200);
   assert.equal((await visit(urls[0], 'POST')).headers.Location, '/today?episode=first');
   assert.equal((await visit(urls[0], 'POST')).status, 404);
@@ -122,7 +139,7 @@ test('delivery, engagement, scoped links and referral redemption', async t => {
   await rateEpisode(s, second, 'more');
   time += day / 24;
   await deliverDue();
-  assert.match(emails[4].text, /one idea/);
+  assert.match(emails[4].text, /mental model/);
   assert.match(emails[4].reply_to, /note-.*@inbox.example.org/);
   const event = Buffer.from(JSON.stringify({ type: 'email.received', data: { email_id: 'mail', to: [emails[4].reply_to], from: profile.email } }));
   const timestamp = String(Math.floor(time / 1000));

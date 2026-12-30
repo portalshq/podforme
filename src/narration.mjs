@@ -8,20 +8,23 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { AudioFile, FFmpegAudioMixer, GoogleCloudAudioProvider, createAudioProviderRegistryFromEnv } from '@portalshq/capability-audio';
 import { googleCloudTokenProvider } from './google-cloud.mjs';
-import { saveRecording, s3Enabled } from './audio-storage.mjs';
+import { saveRecording, durableAudio } from './audio-storage.mjs';
+import { serviceFetch } from './service-response.mjs';
 
 const run = promisify(execFile);
 function speechProvider() {
   if (!process.env.AUDIO_SPEECH_PROVIDER) return null;
+  const fetchImpl = (url, options) => serviceFetch(process.env.AUDIO_SPEECH_PROVIDER, 'speech', url, options);
   if (process.env.AUDIO_SPEECH_PROVIDER === 'google-cloud' && process.env.VERCEL) {
     return new GoogleCloudAudioProvider({
       projectId: process.env.GOOGLE_CLOUD_PROJECT,
       defaultVoiceId: process.env.GOOGLE_CLOUD_TTS_VOICE,
       defaultLanguageCode: process.env.GOOGLE_CLOUD_TTS_LANGUAGE_CODE,
       tokenProvider: googleCloudTokenProvider(),
+      fetchImpl,
     });
   }
-  const providers = createAudioProviderRegistryFromEnv(process.env);
+  const providers = createAudioProviderRegistryFromEnv(process.env, { fetchImpl });
   return providers.get(providers.speechProvider);
 }
 
@@ -53,7 +56,7 @@ function speak(key, script, voice = 'marin') {
             type: 'realtime',
             output_modalities: ['audio'],
             instructions:
-              'Read the supplied script aloud exactly, once, as an engaging podcast host. Use natural pauses, thoughtful emphasis and a conversational pace. Speak only the script, with no additions or responses.',
+              'Read the supplied script aloud exactly, once, as a crisp, attentive personal audio coach. Use natural pauses, thoughtful emphasis, and a confident conversational pace. Speak only the script, with no additions or responses.',
             audio: {
               input: { turn_detection: null },
               output: { format: { type: 'audio/pcm', rate: 24000 }, voice },
@@ -123,7 +126,7 @@ async function narrateWithProvider(script, job, expectedMinutes, output, voiceId
     });
     const duration = await new FFmpegAudioMixer({ ffprobePath: process.env.FFPROBE_PATH }).probe(audio);
     checkDuration(duration, expectedMinutes);
-    if (s3Enabled) await saveRecording(job, audio);
+    if (durableAudio) await saveRecording(job, audio);
     else {
       await writeFile(output + '.part', audio.bytes, { mode: 0o600 });
       await rename(output + '.part', output);
@@ -176,7 +179,7 @@ export async function narrate(key, script, output, expectedMinutes, job, voiceId
     encoder.stdin.end(pcm);
     const [status] = await once(encoder, 'close');
     if (status !== 0) throw Error('The audio encoder failed.');
-    if (s3Enabled) {
+    if (durableAudio) {
       const audio = new AudioFile({
         bytes: await readFile(temporary), contentType: 'audio/mpeg', extension: 'mp3',
       });

@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS orders(
 CREATE INDEX IF NOT EXISTS orders_by_email ON orders(email);
 CREATE INDEX IF NOT EXISTS orders_by_session ON orders(session_id,created);
 CREATE INDEX IF NOT EXISTS orders_by_expiry ON orders(status,expires);
+CREATE TABLE IF NOT EXISTS generation_leases(id TEXT PRIMARY KEY, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS episode_schedule(
   session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
   due_at INTEGER NOT NULL
@@ -34,6 +35,15 @@ CREATE TABLE IF NOT EXISTS webhook_events(id TEXT PRIMARY KEY, received INTEGER 
 CREATE TABLE IF NOT EXISTS audio_renditions(
   id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   object_key TEXT NOT NULL, bucket TEXT NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS recording_chunks(
+  id TEXT NOT NULL REFERENCES audio_renditions(id) ON DELETE CASCADE,
+  offset INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(id,offset)
+);
+CREATE TABLE IF NOT EXISTS launch_payments(
+  invoice TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id),
+  collected INTEGER NOT NULL, refunded INTEGER NOT NULL DEFAULT 0, annual INTEGER NOT NULL,
+  received INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS login_codes(email TEXT PRIMARY KEY, code_hash TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL, sent INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS logins(token_hash TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), expires INTEGER NOT NULL);
@@ -46,6 +56,14 @@ CREATE TABLE IF NOT EXISTS episodes(
 CREATE INDEX IF NOT EXISTS episodes_by_status ON episodes(status,created);
 CREATE TABLE IF NOT EXISTS episode_completions(
   episode_id TEXT PRIMARY KEY REFERENCES episodes(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS launch_listens(
+  episode_id TEXT PRIMARY KEY REFERENCES episode_completions(episode_id) ON DELETE CASCADE,
+  finished_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS episode_shares(
+  episode_id TEXT PRIMARY KEY REFERENCES episodes(id) ON DELETE CASCADE,
+  token TEXT UNIQUE NOT NULL, audio BLOB NOT NULL
 );
 CREATE TABLE IF NOT EXISTS show_topics(
   session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
@@ -269,8 +287,8 @@ export async function activeOrder(id, order) {
 }
 
 export function publicShow(content) {
-  const { name, description, cover, duration, episodes } = content;
-  return { name, description, cover, duration, episodes };
+  const { name, description, cover, duration, episodes, actionPrompt } = content;
+  return { name, description, cover, duration, episodes, ...(actionPrompt ? { actionPrompt } : {}) };
 }
 
 export function publicSources(content) {
@@ -281,6 +299,8 @@ export function publicSources(content) {
     if (typeof source?.url !== 'string') continue;
     const url = URL.parse(source.url);
     if (url?.protocol !== 'https:' || url.username || url.password) continue;
+    if (/(^|\.)google(?:apis|usercontent)?\.com$/i.test(url.hostname) ||
+        /(^|\.)google\.[a-z.]+$/i.test(url.hostname)) continue;
     const title = typeof source.title === 'string' ? source.title.trim() : '';
     links.push({ url: url.href, title: title || url.hostname });
   }

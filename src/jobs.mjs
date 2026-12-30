@@ -1,5 +1,6 @@
 import { shareStats } from './advocacy.mjs';
-import { episodeReady, day, sendPreviewBackup } from './lifecycle.mjs';
+import { resolvePublicSources } from './source-urls.mjs';
+import { episodeReady, day, sendPreviewBackup, drainMail } from './lifecycle.mjs';
 import { randomUUID } from 'node:crypto';
 import { waitUntil } from '@vercel/functions';
 import { Temporal } from '@js-temporal/polyfill';
@@ -13,7 +14,6 @@ import {
   session,
   currentPreview,
   publicShow,
-  publicSources,
   record,
   transaction,
   setState,
@@ -22,8 +22,11 @@ import { LIBRARY_TOPIC_LIMIT, TOPICS, normalizeTimeZone, validateProfile, valida
 import { enhancePrompt, researchProgram, writeProgram } from './program.mjs';
 import { narrate } from './narration.mjs';
 import { removeRecording } from './audio-storage.mjs';
+import { logGenerationFailure } from './service-response.mjs';
 
 const running = new Set();
+const lease = db.prepare(`INSERT INTO generation_leases(id,expires) VALUES(?,?)
+  ON CONFLICT(id) DO UPDATE SET expires=excluded.expires WHERE generation_leases.expires<=?`);
 const key = process.env.OPENAI_API_KEY;
 export const generationAvailable = process.env.EDITORIAL_PROVIDER === 'vertex'
   ? !!process.env.GOOGLE_CLOUD_PROJECT && !!process.env.AUDIO_SPEECH_PROVIDER
@@ -116,17 +119,24 @@ export async function libraryFor(s, order) {
   const previewContent = JSON.parse(preview.content);
   const show = publicShow(previewContent);
   const profile = JSON.parse(s.profile);
-  const episodes = rows.map((row, index) => {
+  const episodes = await Promise.all(rows.map(async (row, index) => {
     const content = JSON.parse(row.content);
     const playable = row.status === 'ready';
+    const adaptation = content.context?.adaptation;
     return {
       id: row.id,
       number: rows.length - index,
       status: row.status,
       date: row.day,
-      title: content.title || (!topics.version && show.episodes[rows.length - 1 - index]?.title) || 'Your next episode',
+      title: content.title || (!topics.version && show.episodes[rows.length - 1 - index]?.title) || 'Your next session',
       description: content.description,
-      sources: row.status === 'failed' ? [] : publicSources(content),
+      actionPrompt: content.actionPrompt || null,
+      adaptationReason: adaptation
+        ? (adaptation.value === 'more'
+          ? `Built deeper after you marked “${adaptation.title}” Useful.`
+          : `Shifted to a fresh angle after you skipped “${adaptation.title}”.`)
+        : null,
+      sources: row.status === 'failed' ? [] : await resolvePublicSources(content),
       topics: content.topics || (topics.version ? labels(topics.ids) : show.episodes[0].topics),
       saved: !!row.saved,
       feedback: row.feedback,
@@ -134,7 +144,7 @@ export async function libraryFor(s, order) {
       audio: playable ? '/api/audio/' + row.id : null,
       minutes: playable ? Math.round(row.duration / 60) : null,
     };
-  });
+  }));
   const timeZone = normalizeTimeZone(profile.timezone);
   const nextDate = scheduled && scheduled.due_at < order.expires
     ? Temporal.Instant.fromEpochMilliseconds(scheduled.due_at).toZonedDateTimeISO(timeZone).toPlainDate().toString()
@@ -152,7 +162,7 @@ export async function libraryFor(s, order) {
       ...show,
       episodes: topics.version ? [] : show.episodes,
       audio: '/api/audio/' + preview.id,
-      sources: publicSources(previewContent),
+      sources: await resolvePublicSources(previewContent),
     },
     topics,
     episodes,
@@ -170,17 +180,17 @@ async function contextFor(s, job, profile) {
   if (saved) profile.topics = JSON.parse(saved.topics);
   const previous = (await db
     .prepare(
-      "SELECT content,feedback,saved FROM episodes WHERE session_id=? AND day<? AND status='ready' ORDER BY day DESC LIMIT 30",
+      "SELECT day,content,feedback,saved FROM episodes WHERE session_id=? AND day<? AND status='ready' ORDER BY day DESC LIMIT 30",
     )
     .all(s.id, job.day))
     .map((row) => {
-      const { title, topics, description } = JSON.parse(row.content);
-      return { title, topics, description, feedback: row.feedback, saved: !!row.saved };
+      const { title, topics, description, actionPrompt } = JSON.parse(row.content);
+      return { day: row.day, title, topics, description, actionPrompt, feedback: row.feedback, saved: !!row.saved };
     });
   const last = previous[0];
   const adaptation = last?.feedback ? {
     title: last.title, value: last.feedback,
-    direction: last.feedback === 'more' ? 'go deeper with a concrete case study' : 'move past that angle and try a different example',
+    direction: last.feedback === 'more' ? 'go deeper with a concrete case study and sharper field drill' : 'move past that angle and test a different mental model',
   } : null;
   const weekend = Temporal.PlainDate.from(job.day).dayOfWeek === 6 &&
     !!await db.prepare('SELECT 1 FROM testimonials WHERE session_id=? AND received>?').get(s.id, Date.now() - 30 * day);
@@ -188,6 +198,8 @@ async function contextFor(s, job, profile) {
   const perks = (await shareStats(s.id)).perks;
   return {
     adaptation, weekend,
+    yesterday: last?.day === Temporal.PlainDate.from(job.day).subtract({ days: 1 }).toString()
+      ? [last.description, last.actionPrompt] : null,
     foundingFormat: perks?.format ? {
       name: perks.formatName,
       instructions: process.env.FOUNDING_PORTALS_FORMAT_INSTRUCTIONS || 'Use a concrete observation, an opposing interpretation and a practical experiment.',
@@ -207,6 +219,7 @@ async function runJob(table, job) {
   const preview = table === 'previews';
   const started = Date.now();
   const filepath = join(media, job.id + '.mp3');
+  let stage = 'prepare';
   const saveContent = db.prepare(`UPDATE ${table} SET content=? WHERE id=? AND status='generating'`);
   async function checkpoint(data) {
     const updated = await saveContent.run(JSON.stringify(data), job.id);
@@ -225,15 +238,20 @@ async function runJob(table, job) {
       await checkpoint(content);
     }
     if (!content.script) {
+      stage = 'enhance';
       const plan = content.plan || (await enhancePrompt(key, profile, context));
       await checkpoint({ plan, context });
+      stage = 'research';
       const research = content.research || (await researchProgram(key, plan, context));
       await checkpoint({ plan, research, context });
+      stage = 'write';
       content = await writeProgram(key, plan, research, context);
       if (!preview) content.context = context;
       await checkpoint(content);
     }
+    stage = 'narration';
     const duration = await narrate(key, content.script, filepath, preview ? null : profile.duration, job, context?.foundingVoice ? process.env.FOUNDING_VOICE_ID : undefined);
+    stage = 'persist';
     await transaction(async () => {
       if (!await session(s.id) || (!preview && !await activeOrder(s.id))) throw Error('The job is no longer active.');
       await db.prepare(`UPDATE ${table} SET status='ready',duration=?,error=NULL WHERE id=?`).run(duration, job.id);
@@ -250,11 +268,14 @@ async function runJob(table, job) {
         'server',
       );
     });
+    if (!preview && process.env.PODFORME_SCHEDULED) await drainMail().catch(() => {
+      console.error('Welcome email queued for the next scheduled delivery.');
+    });
     if (preview) await sendPreviewBackup(s, job.id).catch(() => {
       console.error('Could not send the preview backup link.');
     });
   } catch (error) {
-    if (process.env.PODFORME_MOBILE_TEST === '1') console.error('Generation failed:', error.message.slice(0, 160));
+    logGenerationFailure(preview ? 'preview' : 'episode', stage, error);
     await removeRecording(job.id, s.id).catch(() => console.error('Could not remove the failed recording.'));
     await rm(filepath, { force: true });
     await db.prepare(`UPDATE ${table} SET status='failed',error=? WHERE id=?`).run(
@@ -285,10 +306,12 @@ export async function processQueue() {
       if (running.has(job.id)) continue;
       if (table === 'episodes' && !await activeOrder(job.session_id)) continue;
       if (running.has(job.id) || running.size >= 3) continue;
+      if (process.env.VERCEL && !(await lease.run(job.id, Date.now() + 300000, Date.now())).changes) continue;
       running.add(job.id);
       const work = runJob(table, job)
-        .finally(() => {
+        .finally(async () => {
           running.delete(job.id);
+          if (process.env.VERCEL) await db.prepare('DELETE FROM generation_leases WHERE id=?').run(job.id);
           if (!process.env.VERCEL) return processQueue();
         })
         .catch(() => console.error('PodForMe could not persist an episode or resume the queue.'));
@@ -317,6 +340,8 @@ export async function generatePreview(s, profile) {
 
 export async function schedule() {
   if (!generationAvailable) return;
+  for (const { session_id } of await dueSessions.all(Date.now()))
+    await transaction(async () => enqueueEpisode(await session(session_id)));
   // Recover older accounts and missed deliveries once at startup.
   for (const item of await db
     .prepare(`SELECT orders.session_id FROM orders LEFT JOIN episode_schedule USING(session_id)

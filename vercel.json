@@ -3,12 +3,23 @@
   "outputDirectory": "dist",
   "buildCommand": "vite build",
   "functions": {
+    "api/launch.mjs": {
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }],
+      "maxDuration": 300,
+      "includeFiles": "node_modules/@{ffmpeg,ffprobe}-installer/linux-x64/{ffmpeg,ffprobe,package.json}",
+      "excludeFiles": "{data/**,data/.*,node_modules/vite/**,node_modules/rolldown/**,node_modules/@rolldown/**,node_modules/lightningcss/**,node_modules/lightningcss-*/**,node_modules/postcss/**,node_modules/picomatch/**,node_modules/tinyglobby/**,node_modules/fdir/**}"
+    },
     "api/index.mjs": {
       "includeFiles": "node_modules/@{ffmpeg,ffprobe}-installer/linux-x64/{ffmpeg,ffprobe,package.json}",
       "excludeFiles": "{data/**,data/.*,node_modules/vite/**,node_modules/rolldown/**,node_modules/@rolldown/**,node_modules/lightningcss/**,node_modules/lightningcss-*/**,node_modules/postcss/**,node_modules/picomatch/**,node_modules/tinyglobby/**,node_modules/fdir/**}"
     }
   },
+  "schedules": {
+    "launch": { "schedule": "*/15 * * * *", "function": "api/launch" }
+  },
   "rewrites": [
+    { "source": "/(c|stack|wall)/(.*)", "destination": "/api/index?podformeRoute=$1/$2" },
+    { "source": "/wall", "destination": "/api/index?podformeRoute=wall" },
     { "source": "/api/(.*)", "destination": "/api/index?podformeRoute=$1" },
     { "source": "/listen/(.*)", "destination": "/api/index?podformeRoute=listen/$1" },
     { "source": "/(start|pricing|privacy|sample|login|today|preview|offer|checkout/return|subscription/confirmation|results|activation|checkout|thanks)", "destination": "/index.html" }

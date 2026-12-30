@@ -1,0 +1,45 @@
+The next time somebody quits halfway through onboarding, resist the temptation to ask what would make your product easier. Ask what they were trying to finish before they opened it.
+
+Imagine a design lead named Jo. Her team builds software for small architecture firms. Half the people who start a project never invite a colleague. The team has already designed a brighter invite button. On Thursday, Jo gets twelve minutes with a project manager who left that screen.
+
+Her first question is easy. Was it clear how to invite your team? The manager says yes. Jo tries again. Would a reminder have helped? Maybe. Two minutes in, Jo has a reasonable case for building a reminder and very little idea of what happened.
+
+Here's a different opening. Take me back to the day you set up that project. What was happening just before you opened the app?
+
+The manager tells her that a client had asked for a floor plan by Friday. She wanted a place to collect comments. She opened the project, uploaded the drawing, and saw a box asking for email addresses. She closed her laptop.
+
+Now Jo has a choice. She could ask why. Or she could ask the manager to walk through the next five minutes.
+
+The manager says she took a screenshot and put it in a message to the partner who owned the client relationship. Then she waited. It turned out the drawing showed a proposed change that the client hadn't approved yet. The partner needed to decide who was allowed to see it.
+
+The invite button was doing its job. What the manager needed was a way to check permissions before she named anyone.
+
+Teresa Torres writes about collecting stories from specific moments in customer interviews. Her work on continuous discovery also makes a case for putting those conversations into the rhythm of the team's work. Put those ideas together and you have a useful routine for a Thursday afternoon. Pick a product decision that's still open. Find one person who ran into it. Reconstruct the last time they made that decision.
+
+One thing to watch for. The moment you hear the word permission, you might imagine a new settings screen. That's a theory. Keep asking about the sequence.
+
+Jo asks, what did the partner send back?
+
+A thumbs up, says the manager.
+
+What did you do with that?
+
+I forwarded the screenshot to the two people who needed to review it. I already had the conversation open.
+
+Now a second possibility appears. The team might be able to help people share a preview in the tool they're already using. A detailed permissions screen might add a step to the very process they're trying to shorten.
+
+There is a fair objection here. People forget things. They also clean up their stories after the fact. A manager who felt confused might be more comfortable telling you about a complicated approval process than admitting they got lost. So ask for one detail you can check. What did the screen say about who could see the file? If they can show you a redacted example of the message they sent, even better. Let them decide what they're comfortable sharing.
+
+And keep the evidence in proportion. One conversation earns you a better question for the next conversation. Interview someone who invited a colleague the same day. Did they already have permission? Did they understand the audience? Did they have a different deadline? Those comparisons help you decide whether to change the screen or leave it alone.
+
+Here's a drill for the next time you get a moment at your desk. Open your interview guide. Find a question that starts with would you. Write three short questions underneath it.
+
+What happened just before you opened the product?
+
+What did you do next?
+
+What did you have to check before you could move on?
+
+Take those questions into your next call. Write down the answer in the customer's words. Then add one line for the team. What would we expect to see in a second interview if our explanation is right?
+
+That's the part that turns a walk into a better product decision. You come back with a question your team can actually test.

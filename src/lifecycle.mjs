@@ -18,7 +18,7 @@ const previewOrigin = origin || (process.env.VERCEL_ENV === 'production' ? 'http
 export const previewEmail = !!(previewOrigin.startsWith('https://') && process.env.RESEND_API_KEY &&
   process.env.RESEND_FROM && process.env.PODFORME_MOBILE_TEST !== '1');
 export const enabled = !!(process.env.LIFECYCLE_EMAILS === '1' && process.env.RESEND_API_KEY &&
-  process.env.RESEND_FROM && origin.startsWith('https://') && !process.env.VERCEL &&
+  process.env.RESEND_FROM && origin.startsWith('https://') && (!process.env.VERCEL || process.env.PODFORME_SCHEDULED) &&
   process.env.PODFORME_MOBILE_TEST !== '1');
 const getDelivery = db.prepare('SELECT * FROM delivery WHERE session_id=?');
 const episodeById = db.prepare("SELECT * FROM episodes WHERE id=? AND session_id=? AND status='ready'");
@@ -157,14 +157,14 @@ async function issueLink(job, kind, episode = null, lifetime = 7 * day) {
   const token = createHmac('sha256', process.env.RESEND_API_KEY).update(job.id + ':' + kind).digest('hex')
     .slice(0, kind === 'note' ? 48 : 64);
   await db.prepare('INSERT OR IGNORE INTO mail_links VALUES(?,?,?,?,?)').run(hash(token), id, kind, episode, Date.now() + lifetime);
-  return (kind === 'preview' ? previewOrigin : origin) + '/listen/' + token;
+  return (kind === 'preview-offer' ? previewOrigin : origin) + '/listen/' + token;
 }
 
 // Send only the requested preview. Marketing follow-ups have their own opt-in.
 export async function sendPreviewBackup(s, previewId) {
   const { email } = JSON.parse(s.profile);
   if (!previewEmail || !email) return;
-  const link = await issueLink({ id: previewId, session_id: s.id }, 'preview', previewId);
+  const link = await issueLink({ id: previewId, session_id: s.id }, 'preview-offer', previewId);
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     signal: AbortSignal.timeout(10000),
@@ -174,8 +174,8 @@ export async function sendPreviewBackup(s, previewId) {
       'idempotency-key': 'podforme-preview-' + previewId,
     },
     body: JSON.stringify({
-      from: process.env.RESEND_FROM, to: [email], subject: 'Your PodForMe Episode 1 preview',
-      text: 'Listen to your personalized preview here. This private link expires in seven days.\n\n' + link,
+      from: process.env.RESEND_FROM, to: [email], subject: 'Your PodForMe Session 1 preview',
+      text: 'Listen to your personalized coaching preview here. Keep this link private. It opens your saved coaching plan for seven days.\n\n' + link,
     }),
   });
   if (!response.ok) throw Error('Preview email unavailable.');
@@ -333,25 +333,26 @@ async function compose(job, s, delivery) {
   const preview = await currentPreview(s);
   const show = preview ? JSON.parse(preview.content) : {};
   const episode = job.episode && await episodeById.get(job.episode, s.id);
-  const title = episode && JSON.parse(episode.content).title;
+  const episodeContent = episode && JSON.parse(episode.content);
+  const title = episodeContent?.title;
   const link = (kind, id = job.episode, lifetime) => issueLink(job, kind, id, lifetime);
   const lines = [];
   const actions = [];
-  const topic = TOPICS.find(t => t.id === profile.topics[0])?.label || 'Your show';
+  const topic = TOPICS.find(t => t.id === profile.topics[0])?.label || 'Your coaching plan';
   const attachments = [];
   let subject, reply_to;
   if (job.kind.startsWith('sms-')) {
     const { phone } = await db.prepare('SELECT phone FROM recovery_sms WHERE session_id=?').get(s.id);
-    const phrases = { 'sms-saved': 'Episode 1 is saved.', 'sms-teaser': 'Your preview is ready.', 'sms-resume': 'Take one more listen.' };
-    if (job.kind === 'sms-teaser' && preview?.status !== 'ready') phrases[job.kind] = 'Your outline is saved.';
+    const phrases = { 'sms-saved': 'Session 1 is saved.', 'sms-teaser': 'Your coaching preview is ready.', 'sms-resume': 'Hear Session 1.' };
+    if (job.kind === 'sms-teaser' && preview?.status !== 'ready') phrases[job.kind] = 'Your syllabus outline is saved.';
     return { phone, text: 'PodForMe · ' + topic + ' ' + phrases[job.kind] + ' ' + await link('resume') };
   }
   switch (job.kind) {
     case 'saved': {
-      subject = 'Your ' + topic + ' Episode 1 is saved';
-      lines.push(preview?.status === 'ready' && show.episodes?.[0] ? 'Listen to “' + show.episodes[0].title + '” and review your show.'
-        : 'Your outline is saved. Pick up where you left off whenever you’re ready.');
-      actions.push(['Resume my show', await link('resume')]);
+      subject = 'Your ' + topic + ' Session 1 is saved';
+      lines.push(preview?.status === 'ready' && show.episodes?.[0] ? 'Listen to “' + show.episodes[0].title + '” and review your coaching syllabus.'
+        : 'Your syllabus outline is saved. Pick up where you left off whenever you’re ready.');
+      actions.push(['Resume my coaching plan', await link('resume')]);
       break;
     }
     case 'teaser': {
@@ -359,56 +360,57 @@ async function compose(job, s, delivery) {
       const teaserShow = JSON.parse(teaser.content);
       const excerpts = teaserShow.script.match(/[^.!?]+[.!?]+|[^.!?]+$/g)?.map(t => t.trim()).filter(Boolean) || [];
       if (excerpts.length < 3) return;
-      subject = 'Your ' + topic + ' preview is ready';
+      subject = 'Your ' + topic + ' coaching preview is ready';
       lines.push('You asked “' + profile.focusPrompt + '”', ...excerpts.slice(0, 3).map(line => '• ' + line));
       attachments.push(attachment('preview.mp3', await makeClip({ ...teaser, session_id: s.id }, 30)));
-      actions.push(['Hear the full preview', await link('resume')]);
+      actions.push(['Hear the full session preview', await link('resume')]);
       break;
     }
     case 'resume':
-      subject = 'One more listen to your ' + topic + ' show';
-      lines.push('Hear your personalized preview before you decide. Your subscription includes a ' + refundDays + '-day refund guarantee.');
+      subject = 'One more look at your ' + topic + ' coaching plan';
+      lines.push('Hear your custom coaching session before you decide. Every plan includes a ' + refundDays + '-day refund guarantee.');
 
-      actions.push(['Resume my show', await link('resume')]);
+      actions.push(['Resume my coaching plan', await link('resume')]);
       break;
     case 'pass': {
       const pass = await passFor(s);
-      subject = 'You received a ' + pass.months + '-month PodForMe Gift Pass';
-      lines.push('Build a daily show around what you want to learn. Your pass starts when you activate your show. No card or automatic renewal.');
-      actions.push(['Build my show', await link('pass', null, 365 * day)]);
+      subject = 'You received a ' + pass.months + '-month PodForMe Coaching Pass';
+      lines.push('Build a personal audio coach around the skills and decisions you want to master. Your pass starts when you activate your plan. No card or automatic renewal.');
+      actions.push(['Build my coach', await link('pass', null, 365 * day)]);
       break;
     }
     case 'gift':
       const pass = await passFor(s);
-      subject = pass ? 'Activate your Gift Pass' : 'Claim your free 14-day show';
-      lines.push('Confirm your email to start your custom show. No card required. Your gift ends after ' +
+      subject = pass ? 'Activate your Coaching Pass' : 'Claim your free 14-day audio coach';
+      lines.push('Confirm your email to start your custom coaching syllabus. No card required. Your gift ends after ' +
         (pass ? pass.months + ' months.' : '14 days.'));
-      actions.push(['Start my free show', await link('gift', null, day)]);
+      actions.push(['Start my coaching plan', await link('gift', null, day)]);
       break;
     case 'welcome':
-      subject = 'Your first episode is ready';
-      lines.push('Welcome to ' + show.name + '. Your first episode is “' + title + '”.');
-      actions.push(['Play Episode 1', await link('play', episode.id, 2 * day)], ['👍 Useful', await link('more')], ['👎 Skip', await link('less')]);
+      subject = 'Your first coaching session is ready';
+      lines.push('Welcome to ' + show.name + '. Session 1 is “' + title + '”.');
+      if (episodeContent?.actionPrompt) lines.push('Apply today: ' + episodeContent.actionPrompt);
+      actions.push(['Play Session 1', await link('play', episode.id, 2 * day)], ['👍 Useful', await link('more')], ['👎 Skip', await link('less')]);
       lines.push('Your private feed works in Apple Podcasts (Library → Add a Show by URL) and Overcast (+ → Add URL). Keep it private.',
         await link('feed', null, 366 * day), 'For Spotify, open the web player instead. Spotify requires a connected subscription for private shows.');
       break;
     case 'nudge':
-      subject = 'A listen for your next walk';
-      lines.push('Your first ' + Math.round(episode.duration / 60) + '-minute episode is ready for your walk or lunch.',
+      subject = 'A ' + Math.max(5, Math.round(episode.duration / 60)) + '-minute drill for your next walk';
+      lines.push('Your first ' + Math.round(episode.duration / 60) + '-minute coaching session is ready for your walk or commute.',
         '— ' + (process.env.PODFORME_FOUNDER || 'The founder of PodForMe'));
-      actions.push(['Play Episode 1', await link('play')]);
+      actions.push(['Play Session 1', await link('play')]);
       break;
     case 'adaptation': {
       const change = JSON.parse((await db.prepare('SELECT acted_on FROM listening WHERE episode_id=?').get(episode.id)).acted_on);
       subject = 'How your feedback shaped ' + show.name;
       lines.push('You marked “' + change.title + '” as ' + (change.value === 'more' ? 'Useful' : 'Skip') +
-        '. We used that feedback to ' + change.direction + ' in “' + title + '”.');
-      actions.push(['Hear what changed', await link('play')]);
+        '. We adjusted your syllabus to ' + change.direction + ' in “' + title + '”.');
+      actions.push(['Hear how your syllabus adapted', await link('play')]);
       break;
     }
     case 'review': {
-      subject = 'What stayed with you this week?';
-      lines.push('What’s one idea from this week you actually used or thought about?');
+      subject = 'What did you apply this week?';
+      lines.push('What’s one mental model or prompt from this week you actually used?');
       const review = process.env.PUBLIC_REVIEW_URL || 'https://www.trustpilot.com/evaluate/' + new URL(origin).hostname;
       if (review?.startsWith('https://')) actions.push(['Leave a public review', review]);
       if (process.env.TESTIMONIAL_DOMAIN && process.env.RESEND_WEBHOOK_SECRET) {
@@ -430,7 +432,7 @@ async function compose(job, s, delivery) {
       }
       const { image, video } = card;
       subject = 'My 2027 Learning Stack';
-      lines.push('Here’s a moment from “' + JSON.parse(useful.content).title + '”, an episode you found useful. Your card and 20-second clip are attached.');
+      lines.push('Here’s a session from “' + JSON.parse(useful.content).title + '” that you marked Useful. Your card and 20-second clip are attached.');
       attachments.push(attachment('learning-stack.png', image), attachment('learning-stack.mp4', video));
       actions.push(['Preview and share', await link('share', null, 90 * day)]);
       break;
@@ -441,8 +443,8 @@ async function compose(job, s, delivery) {
       ).get(s.id);
       if (!useful) return;
       subject = 'Gift 14 days of PodForMe';
-      lines.push('Know someone wrestling with the same topic? Share a 30-second clip from “' + JSON.parse(useful.content).title + '”, which you marked Useful.',
-        'When they finish two episodes or become a paying subscriber, you both get a free month at the same standard rate.',
+      lines.push('Know someone working on the same skill? Share a 30-second coaching clip from “' + JSON.parse(useful.content).title + '”, which you marked Useful.',
+        'When they finish two sessions or become a paying member, you both get a free month at the same standard rate.',
         'Limit of ' + rewardLimit + ' free months per year. Unique email and verified device or payment method required.');
       actions.push(['Share clip & gift 14 days', await link('referral', useful.id, 7 * day)]);
       break;
@@ -450,21 +452,21 @@ async function compose(job, s, delivery) {
     case 'annual': {
       const { seconds, played } = await stats(s.id);
       if (!played && (await activeOrder(s.id)).price_id === process.env.STRIPE_ANNUAL_PRICE_ID) return;
-      subject = 'Your listening recap';
+      subject = 'Your coaching recap';
       const time = seconds >= 3600 ? (seconds / 3600).toFixed(1) + ' hours' : Math.max(1, Math.round(seconds / 60)) + ' minutes';
-      if (played) lines.push('You listened to ' + played + ' episode' + (played === 1 ? '' : 's') + ' for ' + time + ' in the web player.');
+      if (played) lines.push('You completed ' + played + ' coaching session' + (played === 1 ? '' : 's') + ' (' + time + ') in the web player.');
       if (played && process.env.STRIPE_ANNUAL_PRICE_ID && (await activeOrder(s.id)).price_id !== process.env.STRIPE_ANNUAL_PRICE_ID)
         actions.push(['Switch to annual billing', await link('annual')]);
       const sharing = await shareStats(s.id);
       if (sharing.eligible && sharing.used < sharing.limit && (await activeOrder(s.id)).subscription) {
         const useful = await db.prepare("SELECT 1 FROM episodes WHERE session_id=? AND feedback='more' AND status='ready'").get(s.id);
         if (useful) {
-          lines.push('Give a friend a free 14-day custom show. Share a clip from an episode you liked. Limit of ' + rewardLimit + ' free months a year.');
+          lines.push('Give a friend a free 14-day personal audio coach. Share a clip from a session you liked. Limit of ' + rewardLimit + ' free months a year.');
           actions.push(['Share clip & gift 14 days', await link('referral', null, 7 * day)]);
         }
       }
       if (!actions.length) return;
-      if (!played) subject = 'A free 14-day show for a friend';
+      if (!played) subject = 'A free 14-day coaching pass for a friend';
       break;
     }
   }
@@ -499,12 +501,22 @@ function wakeMail() {
 }
 
 export async function armMail() {
-  if (!enabled || running) return;
+  if (!enabled || running || process.env.VERCEL) return;
   const job = await next.get();
   clearTimeout(timer);
   const delay = job ? Math.max(0, job.due - Date.now(), nextSend - Date.now()) : mailPollInterval;
   timer = setTimeout(wakeMail, Math.min(mailPollInterval, delay));
   timer.unref();
+}
+
+export async function drainMail() {
+  if (!enabled || running) return;
+  for (let count = 0; count < 20; count++) {
+    const job = await next.get();
+    if (!job || job.due > Date.now()) return;
+    await deliverDue();
+    if (nextSend > Date.now()) await new Promise(resolve => setTimeout(resolve, nextSend - Date.now()));
+  }
 }
 
 export async function deliverDue() {

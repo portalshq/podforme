@@ -15,7 +15,7 @@ test('reusable clips, activation, mutual rewards and founding access', async t =
   const { createShare, shareStats, activateReferral, processAdvocacy, advocatePreferences } = await import('../src/advocacy.mjs');
   const { redeemGift } = await import('../src/lifecycle.mjs');
   const { authenticated } = await import('../src/login.mjs');
-  const { handlePublicShare } = await import('../src/public-share.mjs');
+  const { handlePublicShare, publishEpisode } = await import('../src/public-share.mjs');
   process.env.VERCEL = '1'; // Keep the background timer out of this deterministic test.
   t.after(async () => { await db.close(); await rm(dir, { recursive: true, force: true }); });
   const addSession = async (id, ref = '') => {
@@ -44,8 +44,23 @@ test('reusable clips, activation, mutual rewards and founding access', async t =
   const code = url.split('/').pop();
   const response = { headers: {}, setHeader(k, v) { this.headers[k] = v; }, writeHead(status, headers) { this.status = status; Object.assign(this.headers, headers); }, end(body) { this.body = body; } };
   await handlePublicShare({ method: 'GET', headers: {} }, response, '/c/' + code);
-  assert.match(response.body, /Maya shared a clip/);
+  assert.match(response.body, /Maya shared a coaching clip/);
   assert.match(response.body, /\$15\/mo or \$120\/yr/);
+  const content = { title: '<Example>', description: 'A decision', actionPrompt: 'Try it today',
+    sources: [{ title: 'Research', url: 'https://example.org/source' }] };
+  await db.prepare("UPDATE episodes SET duration=65,content=?,feedback=NULL WHERE id='two'").run(JSON.stringify(content));
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=duration=65', join(media, 'two.mp3')]);
+  assert.equal(await publishEpisode('other', 'two'), null);
+  const clip = await publishEpisode(sender.id, 'two');
+  assert.equal((await publishEpisode(sender.id, 'two')).url, clip.url);
+  const path = new URL(clip.url).pathname;
+  await handlePublicShare({ method: 'GET', headers: {} }, response, path);
+  assert.match(response.body, /&lt;Example&gt;.*Research/s);
+  assert.doesNotMatch(response.body, /Maya|[?&]ref=/);
+  await handlePublicShare({ method: 'GET', headers: { range: 'bytes=0-99' } }, response, path + '/audio');
+  assert.equal(response.status, 206);
+  assert.equal(response.body.length, 100);
+  await db.prepare("UPDATE episodes SET feedback='more' WHERE id='two'").run();
   const { handleRequest } = await import('../src/server.mjs');
   const cookies = [];
   const getView = async query => {
