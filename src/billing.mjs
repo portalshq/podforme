@@ -70,6 +70,46 @@ function checkPrice(item, expected) {
     throw Error('The subscription price could not be verified.');
 }
 
+function checkoutFailureDetails(error, stage) {
+  const safeCode = value => typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,100}$/.test(value) ? value : undefined;
+  return {
+    stage,
+    type: safeCode(error?.type || error?.name),
+    code: safeCode(error?.code),
+    parameter: safeCode(error?.param),
+    httpStatus: Number.isInteger(error?.statusCode) ? error.statusCode : undefined,
+    requestId: safeCode(error?.requestId),
+  };
+}
+
+// Read-only verification. Configuration presence alone cannot validate a
+// Stripe account, its live prices, or its ability to accept charges.
+export async function checkoutHealth() {
+  if (!offer.available) return { available: false, reason: 'configuration', missing: readiness.missing };
+  let stage = 'account';
+  try {
+    const account = await stripe.accounts.retrieveCurrent();
+    if (account.id !== STRIPE_ACCOUNT_ID) return { available: false, reason: 'account_mismatch' };
+    if (live && !account.charges_enabled) return { available: false, reason: 'charges_disabled' };
+    for (const [priceId, amount, interval] of [
+      [STRIPE_ANNUAL_PRICE_ID, annualPrice, 'year'],
+      ...(STRIPE_PRICE_ID ? [[STRIPE_PRICE_ID, monthlyPrice, 'month']] : []),
+    ]) {
+      stage = interval + '_price';
+      const price = await stripe.prices.retrieve(priceId);
+      try {
+        checkPrice(price, { price_id: priceId, amount, interval });
+      } catch {
+        return { available: false, reason: stage + '_mismatch' };
+      }
+      if (!price.active || price.livemode !== live) return { available: false, reason: stage + '_inactive_or_wrong_mode' };
+    }
+    return { available: true };
+  } catch (error) {
+    return { available: false, reason: 'stripe_request_failed', ...checkoutFailureDetails(error, stage) };
+  }
+}
+
 export async function beginGiftPass(months, email) {
   const pass = giftPasses.find(item => item.months === months);
   if (!pass || typeof email !== 'string' || !isValidEmail(email.trim())) throw Error('Select a pass and enter a valid recipient email.');
@@ -117,7 +157,8 @@ export async function offerFor(id) {
     monthly_cents: lock.monthly_amount, monthly_available: !!lock.monthly_price };
 }
 
-async function checkout(s, billing = 'annual', reactivate = false, giftConversion = false, requestHost, hosted = false) {
+async function checkout(s, billing = 'annual', reactivate = false, giftConversion = false, requestHost, hosted = false, diagnostic = {}) {
+  diagnostic.stage = 'configuration';
   const returnOrigin = checkoutReturnOrigin(origin, requestHost, live);
   const useElements = !!publishableKey && !hosted;
   if (!offer.available || ((await activeOrder(s.id))?.price_id === 'gift' && !giftConversion)) throw unavailable();
@@ -128,6 +169,7 @@ async function checkout(s, billing = 'annual', reactivate = false, giftConversio
     : (lock ? lock.annual_price : STRIPE_ANNUAL_PRICE_ID);
   const amount = billing === 'monthly' ? lock?.monthly_amount ?? monthlyPrice : lock?.annual_amount ?? annualPrice;
   if (!selectedPrice) throw unavailable();
+  diagnostic.stage = 'account';
   const account = await stripe.accounts.retrieveCurrent();
   if (account.id !== STRIPE_ACCOUNT_ID || (live && !account.charges_enabled)) throw unavailable();
   const prior = await orderFor(s.id);
@@ -148,6 +190,7 @@ async function checkout(s, billing = 'annual', reactivate = false, giftConversio
     }
   }
 
+  diagnostic.stage = 'price';
   const plan = await stripe.prices.retrieve(selectedPrice);
   checkPrice(plan, { price_id: selectedPrice, amount, interval: billing === 'monthly' ? 'month' : 'year' });
   if (!plan.active || plan.livemode !== live) throw unavailable();
@@ -168,6 +211,7 @@ async function checkout(s, billing = 'annual', reactivate = false, giftConversio
   const verifiedEmail = reactivate ? (await db.prepare(`SELECT email FROM orders WHERE session_id=?
     AND subscription IS NOT NULL AND email IS NOT NULL ORDER BY created DESC LIMIT 1`).get(s.id))?.email : null;
   const metadata = { product: 'podforme', attempt: attempt.id, account: STRIPE_ACCOUNT_ID };
+  diagnostic.stage = 'create_session';
   const created = await stripe.checkout.sessions.create(
     {
       // Stripe Checkout surfaces eligible wallets and Link using the account's dynamic payment methods.
@@ -198,13 +242,16 @@ async function checkout(s, billing = 'annual', reactivate = false, giftConversio
     created.id,
     attempt.id,
   );
+  diagnostic.stage = 'session_response';
   return checkoutResult(created);
 }
 
 export async function beginCheckout(s, billing, reactivate = false, giftConversion = false, requestHost, hosted = false) {
+  const diagnostic = {};
   try {
-    return await checkout(s, billing, reactivate, giftConversion, requestHost, hosted);
+    return await checkout(s, billing, reactivate, giftConversion, requestHost, hosted, diagnostic);
   } catch (error) {
+    console.error(JSON.stringify({ event: 'checkout.failed', ...checkoutFailureDetails(error, diagnostic.stage) }));
     throw error.status ? error : unavailable();
   }
 }

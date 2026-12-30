@@ -3,7 +3,7 @@ import { handleSchedule } from '@vercel/schedules';
 
 export const POST = handleSchedule(async () => {
   if (process.env.PODFORME_SCHEDULED !== '1') return;
-  const { reconcileLaunch, refreshSubscriptions, offer } = await import('../src/billing.mjs');
+  const { reconcileLaunch, refreshSubscriptions, checkoutHealth, offer } = await import('../src/billing.mjs');
   const { schedule } = await import('../src/jobs.mjs');
   const { drainMail, enabled } = await import('../src/lifecycle.mjs');
   const { processAdvocacy } = await import('../src/advocacy.mjs');
@@ -22,6 +22,7 @@ export const POST = handleSchedule(async () => {
   console.log('PodForMe launch', JSON.stringify({
     checkout: offer.available, mail: enabled, failures, ...await launchTotals(db),
     checkout_missing: checkoutReadiness(process.env, generationAvailable).missing,
+    checkout_health: await checkoutHealth(),
     sprint: await sprintReport(db),
     sources: (await launchSources(db)).slice(0, 10),
   }));

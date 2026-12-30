@@ -50,3 +50,18 @@ test('an unconfigured production checkout returns 503 before contacting Stripe',
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('checkout health identifies account, price and authentication failures without exposing secrets', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'podforme-checkout-health-'));
+  try {
+    const result = spawnSync(process.execPath, ['--experimental-test-module-mocks', 'test/fixtures/checkout-health-worker.mjs'], {
+      encoding: 'utf8', timeout: 10000,
+      env: { ...process.env, ...production, VERCEL: '', DATA_DIR: dir, TURSO_DATABASE_URL: '',
+        OPENAI_API_KEY: 'fixture', EDITORIAL_PROVIDER: '', STRIPE_SECRET_KEY: 'sk_live_fixture',
+        STRIPE_ANNUAL_PRICE_ID: 'price_annual', STRIPE_PRICE_ID: '' },
+    });
+    assert.equal(result.status, 0, result.stderr);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
