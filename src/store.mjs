@@ -226,7 +226,9 @@ export async function setState(s, profile, step) {
   const selected = Array.isArray(profile?.concepts) && profile.concepts[0];
   if (s.step === 'tasteTest' && !previous.concepts?.length && prior.length &&
       typeof selected === 'string' && selected.startsWith(`fallback-${s.rev}-`)) {
-    options = fallbackTasteConcepts(prior, s.rev);
+    const suffix = selected.slice(`fallback-${s.rev}-`.length);
+    const match = /^([0-9a-f]{8})-\d+$/.exec(suffix);
+    options = fallbackTasteConcepts(prior, s.rev, match ? match[1] : 'legacy');
   }
   const checked = validateProfile(profile, step === 'tasteTest' || step === 'generate', limit, options);
   if (checked.alertPhone && !checked.alertConsent && checked.alertPhone !== previous.alertPhone)

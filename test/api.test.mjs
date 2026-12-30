@@ -130,7 +130,7 @@ test(
       const generateIdeas = () => j('/api/taste-test', { revision: s.revision });
       const [{ conceptOptions }, concurrent] = await Promise.all([generateIdeas(), generateIdeas()]);
       assert.equal(conceptOptions.length, 4);
-      assert.ok(conceptOptions.some(idea => idea.cover === 'circuit'), logs);
+      assert.equal(new Set(conceptOptions.map(idea => idea.cover)).size, 4, logs);
       assert.deepEqual(concurrent.conceptOptions, conceptOptions);
       assert.deepEqual((await j('/api/session')).conceptOptions, conceptOptions);
       const ids = conceptOptions.map(idea => idea.id);

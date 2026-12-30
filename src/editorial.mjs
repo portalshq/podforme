@@ -1,3 +1,5 @@
+import { coverSeed, rotatedCovers } from './taste-covers.mjs';
+
 export const FUNNEL_STEPS = [
   'motivation',
   'topics',
@@ -138,7 +140,7 @@ const aiWorkIdeas = [
     'Run a two-minute audit on today’s calendar to replace status syncs with sharper decisions.'],
 ];
 
-export function fallbackTasteConcepts(topicIds, revision) {
+export function fallbackTasteConcepts(topicIds, revision, seed = coverSeed()) {
   const topics = topicIds.map(id => TOPICS.find(topic => topic.id === id));
   const [first, second = first, third = first] = topics;
   const aiWork = topics.length === 2 && topicIds.includes('artificial-intelligence') && topicIds.includes('future-of-work');
@@ -150,9 +152,11 @@ export function fallbackTasteConcepts(topicIds, revision) {
     ['Daily drill', `A 5-minute field test for ${first.label.toLowerCase()}`,
       `Turn one core principle from ${first.label.toLowerCase()} into a concrete experiment for today.`],
   ];
-  const covers = ['staircase', 'aperture', 'chess', 'metronome'];
+  // Keep old saved fallback IDs readable while new cards carry their rotation seed.
+  const covers = seed === 'legacy' ? ['staircase', 'aperture', 'chess', 'metronome'] : rotatedCovers(ideas.length, seed);
   return ideas.map(([format, title, description], index) => ({
-    id: `fallback-${revision}-${index}`, format, title, description, cover: covers[index],
+    id: seed === 'legacy' ? `fallback-${revision}-${index}` : `fallback-${revision}-${seed}-${index}`,
+    format, title, description, cover: covers[index],
   }));
 }
 

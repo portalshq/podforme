@@ -19,6 +19,7 @@ import {
 import { giftCard, listener, topicEditLabel, topicLabels } from './listener.js';
 import { confirmationContent, confirmationReply } from './confirmation.js';
 import { icons } from './icons.js';
+import { rotatedCovers, TASTE_COVERS } from '/src/taste-covers.mjs';
 import {
   FUNNEL_STEPS,
   PROMPT_MIN_LENGTH,
@@ -211,8 +212,8 @@ function pricing() {
     ${planCards(state.publicOffer || state.offer)}
     <p class="body">US dollars · ${planTerms(state.publicOffer || state.offer)}</p>
     <a class="button" href="/start">Build my coach</a>
-    <section class="section-divider"><h2 class="heading">Give a Coaching Pass</h2>
-      <p class="body">Send a prepaid pass by email. It starts when your friend builds their coaching plan and ends automatically.</p>
+    <section class="section-divider"><h2 class="heading">Give a Coaching Gift</h2>
+      <p class="body">Gift a prepaid coach by email. It starts when your friend builds their coaching plan and ends automatically.</p>
       <form id="gift-pass-form">
         <div class="field"><label for="pass-email">Recipient’s email</label>
           <input id="pass-email" name="email" type="email" required maxlength="254" autocomplete="off"></div>
@@ -260,7 +261,7 @@ function landing() {
       ${sampleSwitcher(switcherGoal, switcherStyle)}
       <!--${listenerClipsSection()}-->
       <section class="bottom-cta">
-        <div><h2 class="heading">Turn 2027 into daily progress.</h2><p class="body">Stop consuming random content. 5 minutes from a daily coach tailored to your blind spots.</p></div>
+        <div><h2 class="heading">Turn 2027 into daily progress.</h2><p class="body">Stop consuming random content. 5 minutes daily from a personal coach tailored to what you're missing.</p></div>
         ${button(cta, 'start')}
       </section>
     </main>${footer()}`;
@@ -576,10 +577,14 @@ function focusPrompt() {
   );
 }
 
-function showConcepts() {
+function showConcepts(rotate = false) {
   app.querySelector('.actions').innerHTML = nextButton();
-  const ideas = state.conceptOptions.map(idea => ({
-    ...idea, label: idea.title, desc: idea.description,
+  const previous = new Set(state.conceptOptions.map(idea => idea.cover));
+  const covers = rotate
+    ? rotatedCovers(TASTE_COVERS.length).filter(cover => !previous.has(cover))
+    : state.conceptOptions.map(idea => idea.cover);
+  const ideas = state.conceptOptions.map((idea, index) => ({
+    ...idea, cover: covers[index], label: idea.title, desc: idea.description,
   }));
   app.querySelector('.concept-grid').innerHTML = ideas.map(idea => choice(idea, 'concepts')).join('');
   app.querySelector('.concept-count').textContent = `${profile.concepts.length} of ${TASTE_SELECTION_LIMIT} selected`;
@@ -619,7 +624,7 @@ function loadConcepts() {
       request();
     });
   }, 2800);
-  const deadline = setTimeout(useFallback, 7000);
+  const deadline = setTimeout(useFallback, 13000);
   cancelTaste = () => {
     clearInterval(rotation);
     clearTimeout(retry);
@@ -666,7 +671,7 @@ function tasteTest() {
     <p class="body meta concept-count" role="status"></p>
     <div class="stack-options concept-grid" role="group" aria-label="Coaching session ideas"></div>`,
   );
-  if (state.conceptOptions) showConcepts();
+  if (state.conceptOptions) showConcepts(true);
   else loadConcepts();
 }
 
@@ -953,7 +958,7 @@ function login() {
             ? ''
             : `<div class="field"><label class="body" for="email">Email address</label><input class="body" id="email" name="email" type="email" autocomplete="email" maxlength="254" value="${esc(email)}" required></div>`
       }
-      <button class="body button full" type="submit">${code ? 'Open my show' : state.offer.mobileTest ? 'Show my test code' : 'Send my code'}</button>
+      <button class="body button full" type="submit">${code ? 'Access my coaching' : state.offer.mobileTest ? 'Show my test code' : 'Send my code'}</button>
     </form>
     ${code ? button('Send a new code', 'resend', 'link-button') : ''}
     <div class="body live-error" role="alert"></div>

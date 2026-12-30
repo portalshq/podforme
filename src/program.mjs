@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { sourceDestination } from './source-urls.mjs';
 import { execFile } from 'node:child_process';
-import { randomInt } from 'node:crypto';
+import { rotatedCovers } from './taste-covers.mjs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -253,7 +253,6 @@ async function localTasteTest(model, listener, signal) {
 }
 
 function checkTasteConcepts(concepts, focusPrompt) {
-  const availableCovers = new Set(covers);
   for (const concept of concepts) {
     const sentence = concept.description.match(/^.*?[.!?](?=\s|$)/)?.[0];
     if (!sentence || sentence.length < 35 || /[-:,…]$/.test(concept.title)) return false;
@@ -262,9 +261,6 @@ function checkTasteConcepts(concepts, focusPrompt) {
         sentence.match(/\b(1\d{3}|20\d{2})\b/g)?.some(year => !focusPrompt.includes(year)))
       return false;
     concept.description = sentence;
-    // Use a different piece of show artwork if the model picked the same image twice.
-    if (!availableCovers.has(concept.cover)) concept.cover = [...availableCovers][randomInt(availableCovers.size)];
-    availableCovers.delete(concept.cover);
   }
   return ['format', 'title', 'description'].every(field => {
     const values = concepts.map(concept => {
@@ -287,7 +283,10 @@ export async function generateTasteConcepts(profile, signal) {
     const { concepts } = !vertex && !key
       ? await localTasteTest(model, listener, signal)
       : await response(key, 'taste_test', tasteInstructions, listener, { schema: tasteTest, limit: 900, signal });
-    if (checkTasteConcepts(concepts, profile.focusPrompt)) return concepts;
+    if (checkTasteConcepts(concepts, profile.focusPrompt)) {
+      const artwork = rotatedCovers(concepts.length);
+      return concepts.map((concept, index) => ({ ...concept, cover: artwork[index] }));
+    }
   }
   throw Error('The episode ideas were incomplete.');
 }

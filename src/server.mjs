@@ -273,7 +273,7 @@ const pendingTasteTests = new Map();
 
 async function tasteOptions(req, profile, revision) {
   const started = performance.now();
-  const signal = AbortSignal.timeout(3800);
+  const signal = AbortSignal.timeout(10000);
   try {
     if (!allowRequest(req, 'taste-test', 6)) {
       console.warn('Taste test fallback', { reason: 'request limit', status: 429 });

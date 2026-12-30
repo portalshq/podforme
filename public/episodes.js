@@ -465,7 +465,7 @@ export function sampleSwitcher(goalId, styleId) {
   return `<section id="sample" class="sample-switcher" aria-label="Curriculum of One sample switcher">
     <div class="switcher-head">
       <h2 class="heading">Hear a sample</h2>
-      <p class="body meta">Switch goal and presentation style to hear how PodForMe sounds.</p>
+      <p class="body meta">Switch goal and coaching style to hear how PodForMe sounds.</p>
     </div>
     <div class="switcher-pills" role="tablist" aria-label="Sample coaching goals">
       <p>Goals</p>
