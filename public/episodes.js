@@ -609,11 +609,26 @@ export function sourceList(sources, label = 'Sources') {
 }
 
 export function player(episode, listening = false) {
+  const transcript = episode.audio?.startsWith('/api/audio/');
   return `<div class="player">${listening ? `<h2 class="heading">${esc(episode.title)}</h2>` : ''}
     ${episode.adaptationReason ? `<p class="body meta adaptation-note">${esc(episode.adaptationReason)}</p>` : ''}
     ${audioElement(episode)}
     <p class="body meta">${episode.preview ? 'Session preview · ' : ''}Personal audio coaching</p>
-    ${sourceList(episode.sources)}
+    ${transcript ? `<button type="button" class="body link-button transcript-toggle" data-act="transcript"
+      aria-haspopup="dialog" aria-expanded="false">Read transcript and sources</button>
+    <dialog class="transcript-dialog" aria-label="Transcript and sources">
+      <header>
+        <button type="button" class="body link-button" data-transcript-play>Play</button>
+        <button type="button" class="body link-button" data-follow hidden>Follow audio</button>
+        <button type="button" class="body link-button" data-close autofocus>Close</button>
+      </header>
+      <div class="transcript-scroll" tabindex="0" role="region" aria-label="Session transcript and sources">
+        ${episode.sources?.length ? `<h3 class="heading">Sources</h3>
+          <ol>${episode.sources.map(({ title, url }) => `<li><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(title || url)}</a></li>`).join('')}</ol>` : ''}
+        <h3 class="heading">Transcript</h3>
+        <div class="transcript-text body" role="status">Loading transcript…</div>
+      </div>
+    </dialog>` : sourceList(episode.sources)}
   </div>`;
 }
 

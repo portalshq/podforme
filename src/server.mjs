@@ -36,6 +36,7 @@ import {
   offer,
   offerFor,
   beginCheckout,
+  expireOpenCheckout,
   beginGiftPass,
   confirmCheckout,
   handleWebhook,
@@ -217,6 +218,9 @@ async function sessionView(s, account) {
     step,
     editableSteps,
     locked: !!pv,
+    canEditOffer: step === 'checkout' && !account && !active && !order?.subscription &&
+      !['creating', 'processing'].includes(order?.status),
+    editingOffer: !pv && !!await db.prepare('SELECT 1 FROM offer_edits WHERE session_id=?').get(s.id),
     revision: s.rev,
     variant: s.variant,
     consent: !!s.consent,
@@ -267,6 +271,40 @@ async function editableSession(id, revision) {
   if (await currentPreview(current) || (revision !== undefined && current.rev !== revision))
     throw await profileConflict(current);
   return current;
+}
+
+async function editOffer(s, revision, restore) {
+  if (s.rev !== revision) throw await profileConflict(s);
+  const order = await orderFor(s.id);
+  if (!restore && order?.status === 'open') await expireOpenCheckout(order);
+  return transaction(async () => {
+    const current = await session(s.id);
+    if (!current || current.rev !== revision || await activeOrder(s.id) ||
+        await db.prepare("SELECT 1 FROM orders WHERE session_id=? AND (subscription IS NOT NULL OR status IN ('creating','open','processing'))").get(s.id))
+      throw Object.assign(Error('Your offer has changed. Reload to continue.'), { status: 409 });
+    const preview = await currentPreview(current);
+    if (restore) {
+      const original = await db.prepare('SELECT * FROM offer_edits WHERE session_id=?').get(s.id);
+      if (!original || preview) throw await profileConflict(current);
+      await db.prepare('UPDATE previews SET rev=? WHERE session_id=? AND id=?')
+        .run(current.rev + 1, s.id, original.preview_id);
+      await db.prepare("UPDATE sessions SET profile=?,step='checkout',rev=rev+1,updated=? WHERE id=?")
+        .run(original.profile, now(), s.id);
+      await db.prepare('DELETE FROM offer_edits WHERE session_id=?').run(s.id);
+    } else {
+      if (current.step !== 'checkout' || preview?.status !== 'ready') throw await profileConflict(current);
+      await db.prepare('INSERT INTO offer_edits(session_id,preview_id,profile) VALUES(?,?,?)')
+        .run(s.id, preview.id, current.profile);
+      const draft = JSON.parse(current.profile);
+      // The next set of ideas must reflect the edited answers.
+      delete draft.conceptGuide;
+      delete draft.conceptOptions;
+      draft.concepts = [];
+      await db.prepare("UPDATE sessions SET profile=?,step='topics',rev=rev+1,updated=? WHERE id=?")
+        .run(JSON.stringify(draft), now(), s.id);
+    }
+    return await session(s.id);
+  });
 }
 
 const pendingTasteTests = new Map();
@@ -631,6 +669,11 @@ export async function handleRequest(req, res) {
         });
         return json(res, 200, { name: name.trim() });
       }
+      if (path === '/api/offer/edit' && req.method === 'POST') {
+        const { revision, restore } = await body(req);
+        const updated = await editOffer(s, revision, restore === true);
+        return json(res, 200, await sessionView(updated));
+      }
       if (path === '/api/offer' && req.method === 'POST') {
         const pv = await currentPreview(s);
         if (pv?.status !== 'ready' || !JSON.parse(pv.content).episodes)
@@ -665,7 +708,8 @@ export async function handleRequest(req, res) {
           throw Error('Open your offer first.');
         if (!allowRequest(req, 'checkout', 8))
           return json(res, 429, { error: 'Please wait a minute before trying again.' });
-        const { billing } = await body(req);
+        const { billing, revision } = await body(req);
+        if (revision !== undefined && revision !== s.rev) throw await profileConflict(s);
         return json(res, 200, await beginCheckout(s, billing, reactivation, giftConversion, req.headers.host));
       }
       if (path === '/api/checkout/confirm' && req.method === 'POST') {
@@ -828,17 +872,22 @@ export async function handleRequest(req, res) {
         res.setHeader('Set-Cookie', cookieName + '=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
         return json(res, 200, { ok: true });
       }
-      if (path.startsWith('/api/audio/') && req.method === 'GET') {
-        const id = path.slice(11),
-          pv = await db
-            .prepare("SELECT * FROM previews WHERE id=? AND session_id=? AND status='ready'")
-            .get(id, s.id);
-        if (pv && JSON.parse(pv.content).episodes) return await audio(req, res, pv, s.id);
-        const episode =
-          account &&
-          await db.prepare("SELECT id FROM episodes WHERE id=? AND session_id=? AND status='ready'").get(id, s.id);
-        if (!episode) return json(res, 404, { error: 'Audio unavailable' });
-        return await audio(req, res, episode, s.id);
+      const mediaRoute = /^\/api\/(audio|transcript)\/([^/]+)$/.exec(path);
+      if (mediaRoute && req.method === 'GET') {
+        const [, kind, id] = mediaRoute;
+        const preview = await db.prepare("SELECT * FROM previews WHERE id=? AND session_id=? AND status='ready'")
+          .get(id, s.id);
+        const fields = kind === 'audio' ? 'id' : 'id,content';
+        const entry = preview || (account && await db.prepare(
+          `SELECT ${fields} FROM episodes WHERE id=? AND session_id=? AND status='ready'`
+        ).get(id, s.id));
+        const content = entry?.content && JSON.parse(entry.content);
+        if (!entry || (preview && !content?.episodes))
+          return json(res, 404, { error: 'Session unavailable' });
+        if (kind === 'audio') return await audio(req, res, entry, s.id);
+        if (typeof content?.script !== 'string' || !content.script.trim())
+          return json(res, 404, { error: 'Transcript unavailable' });
+        return json(res, 200, { transcript: content.script });
       }
       return json(res, 404, { error: 'Not found' });
     }

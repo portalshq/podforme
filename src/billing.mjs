@@ -181,8 +181,7 @@ async function checkout(s, billing = 'annual', reactivate = false, giftConversio
       if (prior.price_id === selectedPrice && existing.ui_mode !== 'elements' && existing.url)
         return checkoutResult(existing);
       // A buyer returning from Checkout may switch plans. Expire the old payment URL first.
-      await stripe.checkout.sessions.expire(prior.stripe_id);
-      await db.prepare("UPDATE orders SET status='expired' WHERE id=? AND status='open'").run(prior.id);
+      await expireOpenCheckout(prior, existing);
     }
     if (existing.status === 'complete') {
       await reconcileCheckout(prior, existing);
@@ -195,6 +194,10 @@ async function checkout(s, billing = 'annual', reactivate = false, giftConversio
   checkPrice(plan, { price_id: selectedPrice, amount, interval: billing === 'monthly' ? 'month' : 'year' });
   if (!plan.active || plan.livemode !== live) throw unavailable();
   const attempt = await transaction(async () => {
+    // A buyer may have reopened the questionnaire while Stripe checked the price.
+    const latest = await session(s.id);
+    if (!latest || (s.rev !== undefined && latest.rev !== s.rev) ||
+        (!reactivate && !giftConversion && latest.step !== 'checkout')) throw pending();
     const current = await orderFor(s.id);
     if (current?.status === 'creating') return current;
     if (current?.id !== prior?.id) throw pending();
@@ -251,6 +254,15 @@ export async function beginCheckout(s, billing, reactivate = false, giftConversi
     console.error(JSON.stringify({ event: 'checkout.failed', ...checkoutFailureDetails(error, diagnostic.stage) }));
     throw error.status ? error : unavailable();
   }
+}
+
+export async function expireOpenCheckout(order, checkout) {
+  if (!stripe || !order.stripe_id) throw pending();
+  checkout ??= await stripe.checkout.sessions.retrieve(order.stripe_id);
+  if (checkout.status === 'open') await stripe.checkout.sessions.expire(order.stripe_id);
+  else if (checkout.status !== 'expired') throw pending();
+  await db.prepare("UPDATE orders SET status='expired' WHERE id=? AND status='open' AND subscription IS NULL")
+    .run(order.id);
 }
 
 function verifySubscription(order, sub, lock = null) {

@@ -14,7 +14,6 @@ export function planPrices(offer) {
     annual, monthly, savings,
     freeMonths: Number.isInteger(months) ? months : null,
     monthlyEquivalent: formatMoney(annual / 12),
-    weeklyEquivalent: formatMoney(annual / 52),
   };
 }
 

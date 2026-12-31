@@ -1062,6 +1062,107 @@ button.episode-row:hover {
   margin-bottom: var(--s3);
 }
 
+.offer-edit,
+.transcript-toggle {
+  padding-inline: 0;
+  font-size: .875rem;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: var(--s1);
+}
+
+.cart-header .offer-edit {
+  float: right;
+  margin-left: var(--s3);
+}
+
+.transcript-dialog {
+  width: min(100% - 2 * var(--gutter), var(--column));
+  max-height: min(72dvh, 36rem);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--card-radius);
+  background: var(--panel);
+  color: var(--text);
+  overflow: hidden;
+  box-shadow: 0 16px 48px #0008;
+}
+
+.transcript-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.transcript-dialog::backdrop {
+  background: rgb(0 0 0 / 60%);
+}
+
+html:has(.transcript-dialog[open]) {
+  overflow: hidden;
+}
+
+.transcript-dialog header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding-inline: var(--s2);
+}
+
+.transcript-dialog header button {
+  padding-inline: var(--s2);
+  color: var(--accent);
+  font-size: .875rem;
+}
+
+.transcript-dialog [data-close] {
+  margin-left: auto;
+  color: var(--text);
+}
+
+.transcript-dialog [hidden] {
+  display: none;
+}
+
+.transcript-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--s4);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  text-align: start;
+}
+
+.transcript-scroll ol {
+  padding-left: 1.25em;
+  margin: var(--s2) 0 var(--s4);
+}
+
+.transcript-scroll li + li {
+  margin-top: var(--s2);
+}
+
+.transcript-scroll a {
+  color: var(--accent);
+}
+
+.transcript-text {
+  margin-top: var(--s2);
+  font-size: 1rem;
+  line-height: 1.65;
+}
+
+.transcript-text p + p {
+  margin-top: var(--s3);
+}
+
+.transcript-text [aria-current="true"] {
+  background-color: var(--selected);
+  color: #b9d7ff;
+}
+
 .source-list {
   text-align: start;
 }
@@ -1104,6 +1205,7 @@ button.episode-row:hover {
 .generation-list {
   text-align: start;
   gap: var(--s4);
+  max-width: 52ch;
 }
 
 .generation-list>div {

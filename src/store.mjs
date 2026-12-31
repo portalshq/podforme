@@ -14,6 +14,11 @@ export const { transaction } = db;
 await db.exec(`
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, created TEXT NOT NULL, updated TEXT NOT NULL, profile TEXT NOT NULL, step TEXT NOT NULL, rev INTEGER NOT NULL DEFAULT 0, variant TEXT NOT NULL, attribution TEXT NOT NULL, consent INTEGER DEFAULT 0, started INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS previews(id TEXT PRIMARY KEY, session_id TEXT NOT NULL, rev INTEGER NOT NULL, status TEXT NOT NULL, content TEXT NOT NULL, created TEXT NOT NULL, duration REAL, error TEXT, UNIQUE(session_id,rev));
+CREATE TABLE IF NOT EXISTS offer_edits(
+  session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  preview_id TEXT NOT NULL REFERENCES previews(id) ON DELETE CASCADE,
+  profile TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, session_id TEXT NOT NULL, name TEXT NOT NULL, occurred TEXT NOT NULL, app_id TEXT NOT NULL DEFAULT 'podforme', version INTEGER NOT NULL DEFAULT 1, properties TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS orders(
   id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), stripe_id TEXT UNIQUE,

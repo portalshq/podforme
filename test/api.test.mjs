@@ -218,6 +218,10 @@ test(
       assert.equal((await audio.arrayBuffer()).byteLength, 100);
       const foreign = await fetch(base + s.preview.audio);
       assert.equal(foreign.status, 404);
+      const previewTranscript = await j('/api/transcript/' + id);
+      assert.match(previewTranscript.transcript, /A founder shows a customer/);
+      assert.deepEqual(Object.keys(previewTranscript), ['transcript']);
+      assert.equal((await fetch(base + '/api/transcript/' + id)).status, 404);
       const cross = await req('/api/offer', {}, { headers: { origin: 'https://bad.example' } });
       assert.equal(cross.status, 403);
       s = await j('/api/preview', {}, 202);
@@ -226,6 +230,25 @@ test(
       assert.equal(s.step, 'checkout');
       assert.equal(s.offer.available, true);
       assert.equal(s.offer.price_cents, 12000);
+      assert.equal(s.canEditOffer, true);
+      const originalRevision = s.revision;
+      const editing = await j('/api/offer/edit', { revision: originalRevision });
+      assert.equal(editing.step, 'topics');
+      assert.equal(editing.editingOffer, true);
+      assert.equal(editing.locked, false);
+      assert.deepEqual(editing.profile.topics, p.topics);
+      assert.deepEqual(editing.profile.concepts, []);
+      await j('/api/offer/edit', { revision: originalRevision }, 409);
+      const changed = await j('/api/profile', {
+        step: 'taste', revision: editing.revision, profile: { ...editing.profile, topics: ['history'] },
+      });
+      assert.deepEqual((await j('/api/session')).profile.topics, ['history']);
+      await j('/api/checkout', {}, 400);
+      s = await j('/api/offer/edit', { revision: changed.revision, restore: true });
+      assert.equal(s.preview.id, id);
+      assert.deepEqual(s.profile, p);
+      assert.ok(s.revision > changed.revision);
+      await j('/api/checkout', { revision: originalRevision }, 409);
       assert.equal((await j('/api/preview', {}, 202)).step, 'checkout');
       assert.equal((await j('/api/start', {})).step, 'checkout');
       await j('/api/checkout/confirm', { id: 'cs_test_invented' }, 400);
@@ -268,6 +291,8 @@ test(
       await j('/api/login/verify', { ...login, code: '000000' }, 400);
       s = await j('/api/login/verify', login);
       assert.equal(s.step, 'activation');
+      assert.equal(s.canEditOffer, false);
+      await j('/api/offer/edit', { revision: s.revision }, 409);
       assert.equal(s.library.episodes.length, 1);
       await j('/api/show/name', { name: '  ' }, 400);
       await j('/api/show/name', { name: 'My morning report' });
@@ -285,6 +310,8 @@ test(
       assert.deepEqual(ep.sources, sources);
       assert.equal((await fetch(base + ep.audio)).status, 404);
       assert.equal((await req(ep.audio)).status, 200);
+      assert.match((await j('/api/transcript/' + ep.id)).transcript, /A founder shows a customer/);
+      assert.equal((await fetch(base + '/api/transcript/' + ep.id)).status, 404);
       await j('/api/progress', { id: ep.id, seconds: 32 });
       await j('/api/feedback', { id: ep.id, value: 'more' });
       await j('/api/feedback', { id: ep.id, value: 'save' });

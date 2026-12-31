@@ -7,7 +7,7 @@ test('pricing and checkout display the same amounts and derive the savings from 
   const offer = { annual_cents: annualPrice, monthly_cents: monthlyPrice, refund_days: refundDays, monthly_available: true };
   const publicCards = planCards(offer);
   const checkout = planCards(offer, 'annual');
-  for (const label of ['$10/mo', 'Billed $120 once per year', 'Save $60 (4 months free)', '$15/mo', 'About $2.31/week']) {
+  for (const label of ['$10/mo', 'Billed $120 once per year', 'Save $60 (4 months free)', '$15/mo']) {
     assert.ok(publicCards.includes(label));
     assert.ok(checkout.includes(label));
   }

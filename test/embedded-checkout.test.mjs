@@ -53,7 +53,7 @@ test('checkout redirects to Stripe and replaces legacy embedded sessions', async
       await db.prepare('INSERT INTO sessions(id,created,updated,profile,step,variant,attribution) VALUES(?,?,?,?,?,?,?)')
         .run(id, now(), now(), '{}', 'checkout', 'A', '{}');
       await db.prepare('INSERT INTO previews(id,session_id,rev,status,content,created) VALUES(?,?,?,?,?,?)')
-        .run('preview', id, 0, 'ready', '{}', now());
+        .run('preview', id, 0, 'ready', '{"episodes":[]}', now());
       const { handleRequest } = await import('./src/server.mjs');
       const request = Readable.from([Buffer.from(JSON.stringify({ billing: 'annual' }))]);
       Object.assign(request, { method: 'POST', url: '/api/checkout', headers: {
@@ -70,6 +70,14 @@ test('checkout redirects to Stripe and replaces legacy embedded sessions', async
       await handleRequest(request, res);
       assert.equal(status, 200, JSON.stringify(response));
       assert.deepEqual(response, { url: 'https://checkout.stripe.com/cs_test_3' });
+      // Reopening answers must invalidate the buyer's previous payment URL.
+      const edit = Readable.from([Buffer.from(JSON.stringify({ revision: 0 }))]);
+      Object.assign(edit, { method: 'POST', url: '/api/offer/edit', headers: request.headers });
+      await handleRequest(edit, res);
+      assert.equal(status, 200, JSON.stringify(response));
+      assert.equal(response.step, 'topics');
+      assert.equal(sessions.get('cs_test_3').status, 'expired');
+      assert.equal((await db.prepare('SELECT status FROM orders WHERE stripe_id=?').get('cs_test_3')).status, 'expired');
     `;
     const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
       cwd: new URL('../', import.meta.url), encoding: 'utf8', timeout: 15000,

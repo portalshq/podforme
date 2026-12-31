@@ -400,6 +400,7 @@ export async function generatePreview(s, profile) {
     await db.prepare('DELETE FROM generation_progress WHERE id=?').run(prior.id);
   } else {
     s = await setState(s, profile, 'generate');
+    await db.prepare('DELETE FROM offer_edits WHERE session_id=?').run(s.id);
     await db.prepare(
       "INSERT INTO previews(id,session_id,rev,status,content,created) VALUES(?,?,?,'generating','{}',?)",
     ).run(randomUUID(), s.id, s.rev, now());

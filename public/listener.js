@@ -96,7 +96,7 @@ export function listener(library, selected) {
               latest?.status === 'failed'
                 ? '<p>We couldn’t finish this session.</p><button class="body button small" data-act="retry-episode">Retry session</button>'
                 : latest?.status === 'generating'
-                  ? '<p>Preparing your full coaching session. You can play Session 1 while it builds.</p>'
+                  ? '<p>Preparing your next coaching session. You can preview the session while it\'s being prepared.</p>'
                   : ''
             }
           </div>

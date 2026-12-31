@@ -17,6 +17,7 @@ import {
   switcherEpisode,
 } from './episodes.js';
 import { giftCard, listener, topicEditLabel, topicLabels } from './listener.js';
+import { openTranscript } from './transcript.js';
 import { confirmationContent, confirmationReply } from './confirmation.js';
 import { icons } from './icons.js';
 import { rotatedCovers, TASTE_COVERS } from '/src/taste-covers.mjs';
@@ -111,7 +112,7 @@ async function api(path, payload, signal) {
   const response = await fetch(
     path,
     payload === undefined
-      ? {}
+      ? { signal }
       : {
           method: 'POST',
           signal,
@@ -295,6 +296,10 @@ function frame(content, bottom = '', intro = '') {
   }
   app.querySelector('.back').hidden = state.locked || (adMode && screen === 'topics');
   app.querySelector('.funnel-intro').innerHTML = intro;
+  if (state.editingOffer && !state.locked) {
+    app.querySelector('.funnel-intro').insertAdjacentHTML('afterbegin',
+      button('Return to original offer', 'restore-offer', 'link-button offer-edit'));
+  }
   app.querySelector('main').innerHTML = `<div class="screen-enter">${content}</div>`;
   app.querySelector('.actions').innerHTML = bottom;
   showError('');
@@ -852,6 +857,7 @@ function checkout() {
     `${state.reactivation ? '<p class="body">Your Founding Advocate rate is locked.</p>' : ''}
     <div class="activation-cart">
       <header class="cart-header">
+        ${state.canEditOffer ? button('Edit answers', 'edit-answers', 'link-button offer-edit') : ''}
         <h1 class="heading">Your 2027 personal coach is ready</h1>
         <p class="body meta">${esc(goal.short)}, ${profile.duration} minutes each ${esc(ROUTINES.find(item => item.id === profile.routine)?.id.toLowerCase())} at ${esc(formatClock(profile.time))}.</p>
       </header>
@@ -1693,6 +1699,10 @@ async function transition(action) {
     } else if (action === 'retry') {
       apply(await api('/api/preview', {}));
       navigate(state.step, true);
+    } else if (action === 'edit-answers' || action === 'restore-offer') {
+      apply(await api('/api/offer/edit', { revision: state.revision, restore: action === 'restore-offer' }));
+      adMode = false;
+      navigate(state.step, true);
     } else if (action === 'checkout') {
       apply(await api('/api/offer', {}));
       navigate(state.step);
@@ -1702,7 +1712,7 @@ async function transition(action) {
     } else if (action === 'pay') {
       if (state.offer.mobileTest) return testCheckout();
       track('checkout_started', { billing: checkoutBilling });
-      const result = await api('/api/checkout', { billing: checkoutBilling });
+      const result = await api('/api/checkout', { billing: checkoutBilling, revision: state.revision });
       if (!result.url) throw Error('Checkout could not load. Please try again.');
       return location.assign(result.url);
     } else if (action === 'cancel-test') {
@@ -1763,6 +1773,7 @@ app.addEventListener('click', async (event) => {
     track('cta_activated', { cta_id: act, step_id: screen });
   }
   if (act === 'choose') return choose(element);
+  if (act === 'transcript') return openTranscript(element, api);
   if (act === 'starter') {
     const input = app.querySelector('#focus-prompt');
     input.value = element.textContent;
