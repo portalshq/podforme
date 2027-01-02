@@ -7,7 +7,7 @@ import { fallbackTasteConcepts } from '../src/editorial.mjs';
 test('rotations use distinct available artwork and change between seeds', () => {
   assert.equal(new Set(TASTE_COVERS).size, TASTE_COVERS.length);
   for (const cover of TASTE_COVERS) {
-    assert.ok(existsSync(new URL(`../public/media/cover-batches/google-8374487350121594880/${cover}.webp`, import.meta.url)), cover);
+    assert.ok(existsSync(new URL(`../public/media/covers/final/${cover}.webp`, import.meta.url)), cover);
   }
   const first = rotatedCovers(4, '12345678');
   const second = rotatedCovers(4, '87654321');
@@ -30,7 +30,7 @@ test('fallback cards use distinct Google cover images, including legacy cards', 
     assert.equal(new Set(cards.map(card => card.cover)).size, cards.length);
     for (const { cover } of cards) {
       assert.ok(TASTE_COVERS.includes(cover), cover);
-      assert.ok(existsSync(new URL(`../public/media/cover-batches/google-8374487350121594880/${cover}.webp`, import.meta.url)), cover);
+      assert.ok(existsSync(new URL(`../public/media/covers/final/${cover}.webp`, import.meta.url)), cover);
     }
   }
 });

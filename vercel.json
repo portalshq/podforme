@@ -23,7 +23,7 @@
     { "source": "/wall", "destination": "/api/index?podformeRoute=wall" },
     { "source": "/api/(.*)", "destination": "/api/index?podformeRoute=$1" },
     { "source": "/listen/(.*)", "destination": "/api/index?podformeRoute=listen/$1" },
-    { "source": "/(start|pricing|privacy|sample|login|today|preview|offer|checkout/return|subscription/confirmation|results|activation|checkout|thanks)", "destination": "/index.html" }
+    { "source": "/(start|pricing|privacy|terms|sample|login|today|preview|offer|checkout/return|subscription/confirmation|results|activation|checkout|thanks)", "destination": "/index.html" }
   ],
   "headers": [
     { "source": "/(.*)", "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow" }] }

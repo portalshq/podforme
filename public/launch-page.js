@@ -22,8 +22,10 @@ for (const [title, url] of sample.sources) {
 const start = document.querySelector('.start');
 const url = new URL(start.href);
 url.searchParams.set('utm_campaign', key);
-const source = params.get('utm_source');
-if (source && /^[a-zA-Z0-9_.-]{1,80}$/.test(source)) url.searchParams.set('utm_source', source);
+for (const name of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term']) {
+  const value = params.get(name);
+  if (value && /^[a-zA-Z0-9_.-]{1,80}$/.test(value)) url.searchParams.set(name, value);
+}
 start.href = url.href;
 const prices = planPrices({ annual_cents: annualPrice, monthly_cents: monthlyPrice });
 document.querySelector('#price').textContent = prices.monthlyEquivalent + '/mo billed ' + formatMoney(prices.annual) +

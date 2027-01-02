@@ -24,7 +24,8 @@ export default {
         const { schedule } = await import('./src/jobs.mjs');
         const { armMail } = await import('./src/lifecycle.mjs');
         const { armAdvocacy } = await import('./src/advocacy.mjs');
-        const { armReferrals } = await import('./src/referral-events.mjs');
+        const { scheduleAnalytics } = await import('./src/analytics.mjs');
+        const { db, hash } = await import('./src/store.mjs');
         server.middlewares.use((req, res, next) => {
           const path = (req.url || '').split('?')[0];
           if (path === '/api' || path.startsWith('/api/') || path === '/sample' ||
@@ -39,7 +40,7 @@ export default {
         if (!server.config.server.middlewareMode) {
           await schedule();
           await armMail();
-          await armReferrals();
+          scheduleAnalytics(db, hash);
           await armAdvocacy();
         }
       },

@@ -133,6 +133,10 @@ export function listener(library, selected) {
           <p class="body">${esc(subscription.cancelAt)}</p>
           <div class="subscription-actions">
             ${subscription.gift ? '<button class="body link-button" data-act="gift-subscribe">Extend your coaching</button>' : ''}
+            ${subscription.gift ? '' : subscription.cancelAt
+              ? '<a class="body link-button" href="/subscription/confirmation">View cancellation</a>'
+              : '<button class="body link-button" data-act="cancel-subscription">Cancel subscription</button>'}
+            <a class="body link-button" href="/terms">Refund policy</a>
             <button class="body link-button" data-act="privacy">Privacy and data</button>
           </div>
         </section>

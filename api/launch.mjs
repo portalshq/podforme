@@ -2,12 +2,14 @@ import '../src/vercel-runtime.mjs';
 import { handleSchedule } from '@vercel/schedules';
 
 export const POST = handleSchedule(async () => {
+  const { db, hash } = await import('../src/store.mjs');
+  const { drainAnalytics } = await import('../src/analytics.mjs');
+  await drainAnalytics(db, hash);
   if (process.env.PODFORME_SCHEDULED !== '1') return;
   const { reconcileLaunch, refreshSubscriptions, checkoutHealth, offer } = await import('../src/billing.mjs');
   const { schedule } = await import('../src/jobs.mjs');
   const { drainMail, enabled } = await import('../src/lifecycle.mjs');
   const { processAdvocacy } = await import('../src/advocacy.mjs');
-  const { db } = await import('../src/store.mjs');
   const { launchTotals, launchSources, sprintReport } = await import('../src/launch-totals.mjs');
   const { checkoutReadiness } = await import('../src/checkout-readiness.mjs');
   const { generationAvailable } = await import('../src/jobs.mjs');

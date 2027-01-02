@@ -102,3 +102,22 @@ Set `STRIPE_PUBLISHABLE_KEY` in `.env.local` to the matching sandbox publishable
 - `npm run scorecard` reports operational totals, consented events, and refund reason shares. Any reason representing more than 10% of refunds is listed in `generation_review_reasons` as a prompt/generation investigation rather than a pricing change. `npm test` runs the Node integration tests and Vitest suites; `npm run test:coverage` writes coverage to the ignored `.coverage/` directory. Live provider validation requires configured credentials.
 
 The [product specification](docs/New-Year-Product-Commercial-Spec.md) covers the private subscription flow.
+
+## RudderStack attribution
+
+PodForMe uses `@portalshq/analytics` for the event registry, RudderStack sink, environment selection, property filtering and destination routing. The dependency is pinned to version 0.6.0 from the npm registry. Publish shared package releases from `cloud/packages/analytics` before updating the application dependency and lockfile.
+
+Set these server-side environment variables in the PodForMe deployment.
+
+- `RUDDERSTACK_DATA_PLANE_URL` is the HTTPS data plane URL for the RudderStack workspace.
+- `RUDDERSTACK_PRODUCTION_WRITE_KEY` is the production HTTP source write key.
+- `RUDDERSTACK_SERVER_WRITE_KEY` is the separate staging HTTP source write key.
+- On non-Vercel production hosts, set `ANALYTICS_ENVIRONMENT=prod`. Vercel selects the key using `VERCEL_ENV`.
+
+Use links such as `/start?goal=career&utm_source=linkedin&utm_medium=paid_social&utm_campaign=career_launch&utm_content=video_a&utm_term=leadership`.
+
+Consented events include the five `utm_*` properties and RudderStack campaign context. Attribution is stored with the session so later funnel events retain the original campaign. The delivery queue retries temporary failures and the launch schedule drains pending events. The scorecard and launch reports query the app database for local summaries.
+
+`src/analytics-events.mjs` registers the current client and server event names. Client observations use the first-party `/api/event` endpoint, where the server validates properties and assigns session identity and client provenance. Server events include verified billing and generation outcomes, sign-in results, checkout creation and confirmation results, billing portal access, cancellation feedback and private RSS requests. Feed requests measure access attempts rather than completed listens. Free-text cancellation notes, email addresses, scripts and private URL tokens are excluded from analytics payloads. Server operational events remain in the app database when analytics consent is disabled, and are excluded from external delivery.
+
+Verify a new session in the RudderStack source event debugger. Check destination mappings separately if forwarding to GA4 or another destination. Historical events are not automatically replayed.

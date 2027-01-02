@@ -5,7 +5,6 @@ import { enhancePrompt, researchProgram, writeProgram } from './program.mjs';
 import { narrate } from './narration.mjs';
 import { rewardLimit, refundDays } from './catalog.mjs';
 import { invitation, shareStats, activateReferral, campaignReferral } from './advocacy.mjs';
-import { armReferrals } from './referral-events.mjs';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { db, media, hash, activeOrder, currentPreview, orderFor, record, session, transaction } from './store.mjs';
 import { Temporal } from '@js-temporal/polyfill';
@@ -142,7 +141,7 @@ export async function listen(episode, played) {
 
 export async function rateEpisode(s, episode, value) {
   await db.prepare('UPDATE episodes SET feedback=? WHERE id=?').run(value, episode.id);
-  await record(s, 'feedback_submitted', { value });
+  await record(s, 'feedback_submitted', { value }, 'server');
   if (value === 'more') await engagementChanged(s.id, episode.id);
 }
 
@@ -194,8 +193,8 @@ export async function referral(id) {
 export async function queuePass(pass) {
   const id = random();
   const time = new Date().toISOString();
-  await db.prepare(`INSERT INTO sessions(id,created,updated,profile,step,variant,attribution)
-    VALUES(?,?,?,?,'motivation','A',?)`).run(id, time, time,
+  await db.prepare(`INSERT INTO sessions(id,created,updated,profile,step,variant,attribution,consent)
+    VALUES(?,?,?,?,'motivation','A',?,1)`).run(id, time, time,
     JSON.stringify({ ...DEFAULT_PROFILE, email: pass.email }), JSON.stringify({ pass: pass.id }));
   await db.prepare('INSERT INTO delivery(session_id,email,opted_in) VALUES(?,?,0)').run(id, pass.email);
   await queue(id, 'pass', Date.now());
@@ -253,7 +252,6 @@ export async function redeemGift(s, device) {
     .run(s.id, now, email, gift.code);
   await stopDraft(s.id);
   await record(s, 'gift_redeemed', { share_id: hash(gift.code), source_product: 'podforme' }, 'server');
-  db.afterCommit(armReferrals);
   await record(await session(gift.sender), 'gift_accepted', {}, 'server');
 }
 

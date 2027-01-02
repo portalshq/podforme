@@ -21,6 +21,7 @@
     "@ffprobe-installer/ffprobe": "^2.1.2",
     "@js-temporal/polyfill": "0.5.1",
     "@libsql/client": "^0.18.0",
+    "@portalshq/analytics": "0.6.0",
     "@portalshq/capability-audio": "0.1.0",
     "@vercel/functions": "^4.0.8",
     "@vercel/oidc": "^6.0.8",

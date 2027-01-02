@@ -79,8 +79,15 @@ test(
       }
       assert.match(logs, /available/, logs);
       let s = await j('/api/session?utm_source=test_campaign');
-      assert.equal(s.consent, false);
+      assert.equal(s.consent, true);
       assert.equal(s.step, 'landing');
+      await j('/api/event', { name: 'page_viewed', step_id: 'motivation' });
+      await j('/api/event', { name: 'funnel_viewed' });
+      await j('/api/consent', { enabled: false });
+      assert.equal((await j('/api/session')).consent, false);
+      await j('/api/event', { name: 'page_viewed', step_id: 'privacy' });
+      const optedOut = await fetch(base + '/api/session', { headers: { cookie: cookies.get('pf_analytics') } });
+      assert.equal((await optedOut.json()).consent, false);
       const sample = await req('/sample', undefined, { redirect: 'manual' });
       assert.equal(sample.headers.get('location'), '/#sample');
       await j('/api/event', { name: 'funnel_viewed' });
@@ -372,8 +379,10 @@ test(
         (await db.prepare("SELECT count(*) n FROM events WHERE name='custom.payment_succeeded'").get()).n,
         1,
       );
-      assert.equal((await db.prepare("SELECT count(*) n FROM events WHERE name='custom.funnel_viewed'").get()).n, 0);
+      assert.equal((await db.prepare("SELECT count(*) n FROM events WHERE name='custom.funnel_viewed'").get()).n, 1);
+      assert.equal((await db.prepare("SELECT count(*) n FROM events WHERE name='custom.page_viewed'").get()).n, 1);
       await j('/api/consent', { enabled: true });
+      assert.equal((await j('/api/session')).consent, true);
       await j('/api/event', {
         name: 'funnel_step_viewed',
         step_id: 'topics',
@@ -384,6 +393,12 @@ test(
       const evt = await db.prepare("SELECT properties FROM events WHERE name='custom.funnel_step_viewed'").get();
       assert.ok(evt);
       assert.ok(!evt.properties.includes('secret'));
+      for (const name of ['auth_result', 'checkout_result']) {
+        const outcomes = await db.prepare('SELECT properties FROM events WHERE name=?').all('custom.' + name);
+        assert.ok(outcomes.some(({ properties }) => JSON.parse(properties).outcome === 'succeeded'), name);
+        assert.ok(outcomes.some(({ properties }) => JSON.parse(properties).outcome === 'failed'), name);
+        assert.ok(outcomes.every(({ properties }) => JSON.parse(properties).portals_provenance === 'server'), name);
+      }
       const subscription = (await db.prepare("SELECT subscription FROM orders WHERE status='active'").get()).subscription;
       const scheduled = async () => (await db.prepare('SELECT due_at FROM episode_schedule').get())?.due_at;
       assert.ok(await scheduled() > Date.now());

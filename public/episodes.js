@@ -17,7 +17,7 @@ export const esc = (value) =>
       })[char],
   );
 
-const coverDirectory = '/media/cover-batches/google-8374487350121594880';
+const coverDirectory = '/media/covers/final';
 const art = {
   ahead: 'rail',
   career: 'facade',

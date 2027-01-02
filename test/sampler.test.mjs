@@ -4,7 +4,7 @@ import { existsSync, statSync } from 'node:fs';
 import { SAMPLE_SHOWS } from '../public/sample-shows.js';
 import { offerPreview, resolveSwitcher, sampleSwitcher, switcherEpisode, switcherPreview, SWITCHER_GOALS, SWITCHER_STYLES } from '../public/episodes.js';
 
-const coverDirectory = '/media/cover-batches/google-8374487350121594880';
+const coverDirectory = '/media/covers/final';
 
 test('sampler has three fixed show identities and four distinct styles per goal', () => {
   assert.deepEqual(SWITCHER_GOALS.map(g => g.id), ['decide', 'learn', 'ahead']);

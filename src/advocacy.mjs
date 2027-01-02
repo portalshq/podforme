@@ -2,7 +2,6 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import Stripe from 'stripe';
 import { db, hash, record, session, transaction, activeOrder } from './store.mjs';
 import { rewardLimit, monthlyPrice } from './catalog.mjs';
-import { armReferrals } from './referral-events.mjs';
 import { makeClip } from './clips.mjs';
 
 const day = 86_400_000;
@@ -165,7 +164,6 @@ export async function activateReferral(id, payment = null) {
   }
   await record(await session(id), 'referral_activated', { share_id: hash(claim.code) }, 'server');
   db.afterCommit(armAdvocacy);
-  db.afterCommit(armReferrals);
 }
 
 async function applyReward(reward, billing) {

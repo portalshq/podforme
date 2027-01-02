@@ -3,7 +3,6 @@ import { isValidEmail } from './editorial.mjs';
 
 import { activateReferral, invitation } from './advocacy.mjs';
 import Stripe from 'stripe';
-import { armReferrals } from './referral-events.mjs';
 import { stopDraft, queuePass } from './lifecycle.mjs';
 import { randomUUID, randomInt } from 'node:crypto';
 import { db, hash, record, session, transaction, orderFor, activeOrder } from './store.mjs';
@@ -307,6 +306,7 @@ async function reconcile(order, subscriptionId, email) {
         : 'pending';
   const cancelAt = sub.cancel_at ? sub.cancel_at * 1000 : sub.cancel_at_period_end ? expires : null;
   const s = await session(order.session_id);
+  const guarantee = (cancelAt || status === 'canceled') && qualifiesForRefund(order, sub);
   await transaction(async () => {
     const latest = await orderFor(s.id);
     if (latest?.id !== order.id) throw Error('The order does not match this show.');
@@ -324,7 +324,7 @@ async function reconcile(order, subscriptionId, email) {
       paid ? invoice.id : latest.paid_invoice,
       order.id,
     );
-    if (status === 'active') {
+    if (status === 'active' && !guarantee) {
       await stopDraft(s.id);
       const payment = sub.default_payment_method;
       const fingerprint = payment?.customer === sub.customer ? payment.card?.fingerprint : null;
@@ -350,11 +350,11 @@ async function reconcile(order, subscriptionId, email) {
         s.id,
       );
     }
-    await enqueueEpisode(s);
+    if (!guarantee) await enqueueEpisode(s);
     if (status === 'canceled' && latest.status !== 'canceled')
       await record(s, 'subscription_cancelled', {}, 'server');
   });
-  await armReferrals();
+  if (guarantee) await refundFirstPayment(order, sub);
   await processQueue();
 }
 
@@ -404,15 +404,23 @@ export async function cancellationFor(s, order) {
   return null;
 }
 
-async function invoiceRefunds(invoice) {
-  const refunds = new Map();
+async function invoicePaymentReferences(invoice) {
+  const references = [];
   const payments = stripe.invoicePayments.list({ invoice, status: 'paid', limit: 100 });
-  for await (const { payment } of payments) {
+  for await (const { payment, amount_paid } of payments) {
     const type = payment.type;
     if (type !== 'payment_intent' && type !== 'charge') continue;
     const id = payment[type];
     if (!id) throw Error('Missing payment reference.');
-    const matches = stripe.refunds.list({ [type]: typeof id === 'string' ? id : id.id, limit: 100 });
+    references.push({ reference: { [type]: typeof id === 'string' ? id : id.id }, amount_paid });
+  }
+  return references;
+}
+
+async function invoiceRefunds(invoice, payments = null) {
+  const refunds = new Map();
+  for (const { reference } of payments ?? await invoicePaymentReferences(invoice)) {
+    const matches = stripe.refunds.list({ ...reference, limit: 100 });
     for await (const refund of matches) {
       if (refund.currency === 'usd' && refund.amount > 0 && ['pending', 'succeeded'].includes(refund.status))
         refunds.set(refund.id, refund);
@@ -421,18 +429,60 @@ async function invoiceRefunds(invoice) {
   return [...refunds.values()];
 }
 
+// Only a verified customer cancellation of the original paid invoice qualifies.
+// Stripe records the request time even for a cancellation scheduled for period end.
+function qualifiesForRefund(order, sub) {
+  const invoice = sub.latest_invoice;
+  const paidAt = invoice?.status_transitions?.paid_at;
+  const requested = sub.canceled_at;
+  const reason = sub.cancellation_details?.reason;
+  const requestedByCustomer = reason === 'cancellation_requested' || (!reason && sub.cancel_at_period_end);
+  return requestedByCustomer && paidAt && requested >= paidAt && requested - paidAt <= refundDays * 86400 &&
+    invoice.billing_reason === 'subscription_create' && invoice.status === 'paid' &&
+    invoice.currency === 'usd' && invoice.customer === sub.customer &&
+    invoice.parent?.subscription_details?.subscription === sub.id &&
+    invoice.amount_paid > 0 && invoice.amount_paid === order.amount;
+}
+
+async function refundFirstPayment(order, sub) {
+  const invoice = sub.latest_invoice;
+  const payments = await invoicePaymentReferences(invoice.id);
+  if (payments.length !== 1 || payments[0].amount_paid !== invoice.amount_paid)
+    throw Error('The original payment needs manual review.');
+  const existing = await invoiceRefunds(invoice.id, payments);
+  const refunded = existing.reduce((total, item) => total + item.amount, 0);
+  const remaining = invoice.amount_paid - refunded;
+  if (remaining < 0) throw Error('The refund amount needs manual review.');
+  let refund = existing[0];
+  if (remaining) {
+    refund = await stripe.refunds.create({
+      ...payments[0].reference, amount: remaining, reason: 'requested_by_customer',
+      metadata: { product: 'podforme', attempt: order.id, invoice: invoice.id },
+    }, { idempotencyKey: 'podforme-guarantee-' + invoice.id + '-' + refunded });
+    if (!['pending', 'succeeded'].includes(refund.status) || refund.amount !== remaining)
+      throw Error('Stripe has not accepted the refund.');
+  }
+  if (sub.status !== 'canceled') {
+    await stripe.subscriptions.cancel(sub.id, { prorate: false, invoice_now: false });
+  }
+  await transaction(async () => {
+    await db.prepare("UPDATE orders SET status='canceled',cancel_at=NULL,refund_id=?,refund_amount=? WHERE id=?")
+      .run(refund.id, invoice.amount_paid, order.id);
+    await db.prepare('UPDATE launch_payments SET refunded=? WHERE invoice=?')
+      .run(invoice.amount_paid, invoice.id);
+    await enqueueEpisode(await session(order.session_id));
+  });
+}
+
 export async function refreshCancellation(s) {
   const order = await orderFor(s.id);
   if (!configured || !order?.subscription) throw unavailable();
   await reconcile(order, order.subscription, order.email);
   const latest = await orderFor(s.id);
-  let refund = null;
-  if (latest.paid_invoice) {
-    [refund] = await invoiceRefunds(latest.paid_invoice);
-  }
+  const refunds = latest.paid_invoice ? await invoiceRefunds(latest.paid_invoice) : [];
   await db.prepare('UPDATE orders SET refund_id=?,refund_amount=? WHERE id=?').run(
-    refund?.id ?? null,
-    refund?.amount ?? null,
+    refunds[0]?.id ?? null,
+    refunds.reduce((sum, refund) => sum + refund.amount, 0) || null,
     latest.id,
   );
   const confirmation = await cancellationFor(s);
@@ -468,6 +518,7 @@ export async function manageBilling(s, annual = false, cancel = false) {
     flow_data = {
       type: 'subscription_cancel',
       subscription_cancel: { subscription: order.subscription },
+      after_completion: { type: 'redirect', redirect: { return_url: origin + '/subscription/confirmation' } },
     };
   }
   const portal = await stripe.billingPortal.sessions.create({
@@ -531,9 +582,21 @@ export async function reconcileLaunch() {
       failed = true;
     }
   }
-  const payments = await db.prepare('SELECT invoice,collected FROM launch_payments WHERE collected>0 AND received>?').all(Date.now() - 30 * 86400000);
-  for (const { invoice, collected } of payments) {
+  const payments = await db.prepare(`SELECT p.invoice,p.collected,o.id,o.cancel_at,o.status,o.refund_id,o.subscription
+    FROM launch_payments p JOIN orders o ON o.id=p.order_id
+    WHERE p.collected>0 AND p.received>?`).all(Date.now() - 30 * 86400000);
+  for (const { invoice, collected, id, cancel_at, status, refund_id, subscription } of payments) {
     try {
+      // Recover a cancellation if the webhook was interrupted before Stripe accepted the refund.
+      if (subscription && !refund_id && (cancel_at || status === 'canceled')) {
+        const order = await db.prepare('SELECT * FROM orders WHERE id=? AND paid_invoice=?').get(id, invoice);
+        if (order) {
+          const sub = await stripe.subscriptions.retrieve(subscription, { expand: ['latest_invoice'] });
+          verifySubscription(order, sub, await lockedPrices(order.session_id));
+          if ((sub.cancel_at_period_end || sub.status === 'canceled') && qualifiesForRefund(order, sub))
+            await refundFirstPayment(order, sub);
+        }
+      }
       const refunds = await invoiceRefunds(invoice);
       const amount = refunds.reduce((sum, refund) => sum + refund.amount, 0);
       await db.prepare('UPDATE launch_payments SET refunded=? WHERE invoice=?').run(Math.min(amount, collected), invoice);

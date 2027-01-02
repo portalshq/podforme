@@ -1,3 +1,5 @@
+import { eventRegistry } from './analytics-events.mjs';
+import { initializeAnalytics, scheduleAnalytics } from './analytics.mjs';
 import { openDatabase, data, root } from './database.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -266,21 +268,27 @@ export async function setState(s, profile, step) {
 }
 
 export async function record(s, name, props = {}, authority = 'browser') {
-  if (!s || (authority === 'browser' && !s.consent)) return;
+  if (!s) return;
   const clean = {
     funnel_id: 'new-year',
     funnel_session_id: hash(s.id).slice(0, 32),
     funnel_version: '2027.2',
     variant: s.variant,
-    ...props,
+    ...Object.fromEntries(Object.entries(props).filter(([, value]) => value !== null && value !== undefined)),
+    portals_provenance: authority === 'server' ? 'server' : 'client',
   };
-  await db.prepare('INSERT INTO events(id,session_id,name,occurred,properties) VALUES(?,?,?,?,?)').run(
+  eventRegistry.validate('custom.' + name, clean);
+  // Check the saved preference at write time, including requests from older tabs.
+  await db.prepare(`INSERT INTO events(id,session_id,name,occurred,properties)
+    SELECT ?,id,?,?,? FROM sessions WHERE id=? AND (consent=1 OR ?=1)`).run(
     randomUUID(),
-    s.id,
     'custom.' + name,
     now(),
     JSON.stringify(clean),
+    s.id,
+    Number(authority === 'server'),
   );
+  scheduleAnalytics(db, hash);
 }
 
 export async function orderFor(id) {
@@ -317,3 +325,5 @@ export function publicSources(content) {
   }
   return links;
 }
+
+await initializeAnalytics(db);

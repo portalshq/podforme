@@ -5,10 +5,10 @@ import { join } from 'node:path';
 
 const { stripeClient } = vi.hoisted(() => ({
   stripeClient: {
-    subscriptions: { retrieve: vi.fn() },
+    subscriptions: { retrieve: vi.fn(), cancel: vi.fn() },
     billingPortal: { sessions: { create: vi.fn() } },
     invoicePayments: { list: vi.fn() },
-    refunds: { list: vi.fn() },
+    refunds: { list: vi.fn(), create: vi.fn() },
   },
 }));
 
@@ -113,6 +113,7 @@ describe('Stripe cancellation confirmation', () => {
       flow_data: {
         type: 'subscription_cancel',
         subscription_cancel: { subscription: 'sub_fixture' },
+        after_completion: { type: 'redirect', redirect: { return_url: 'http://127.0.0.1:5173/subscription/confirmation' } },
       },
       return_url: 'http://127.0.0.1:5173/subscription/confirmation',
     });
@@ -155,6 +156,64 @@ describe('Stripe cancellation confirmation', () => {
     expect(stripeClient.invoicePayments.list).toHaveBeenCalledWith({ invoice: 'in_fixture', status: 'paid', limit: 100 });
     expect(stripeClient.refunds.list).toHaveBeenCalledWith({ payment_intent: 'pi_fixture', limit: 100 });
     expect(await orderFor('listener')).toMatchObject({ refund_id: 're_pending', refund_amount: 999 });
+  });
+
+  const paidAt = Math.floor(Date.now() / 1000) - 86400;
+  const eligible = {
+    ...subscription,
+    canceled_at: paidAt + 86400,
+    cancellation_details: { reason: 'cancellation_requested' },
+    latest_invoice: {
+      ...subscription.latest_invoice,
+      billing_reason: 'subscription_create',
+      status_transitions: { paid_at: paidAt },
+      parent: { subscription_details: { subscription: subscription.id } },
+    },
+  };
+
+  it('refunds a verified first payment once, including a partial refund already issued', async () => {
+    const partial = { id: 're_part', status: 'succeeded', currency: 'usd', amount: 200 };
+    const balance = { ...partial, id: 're_balance', amount: 799 };
+    stripeClient.subscriptions.retrieve.mockResolvedValue(eligible);
+    stripeClient.invoicePayments.list.mockReturnValue([
+      { amount_paid: 999, payment: { type: 'payment_intent', payment_intent: 'pi_fixture' } },
+    ]);
+    stripeClient.refunds.list.mockReturnValueOnce([partial]).mockReturnValue([partial, balance]);
+    stripeClient.refunds.create.mockResolvedValue(balance);
+    const account = await session('listener');
+    expect(await refreshCancellation(account)).toMatchObject({ kind: 'refund', amount: 999 });
+    await refreshCancellation(account);
+    expect(stripeClient.refunds.create).toHaveBeenCalledTimes(1);
+    expect(stripeClient.refunds.create).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: 799, payment_intent: 'pi_fixture' }),
+      { idempotencyKey: 'podforme-guarantee-in_fixture-200' },
+    );
+  });
+
+  it.each([
+    { canceled_at: paidAt + 14 * 86400 + 1 },
+    { cancellation_details: { reason: 'payment_failed' } },
+    { latest_invoice: { ...eligible.latest_invoice, billing_reason: 'subscription_cycle' } },
+    { latest_invoice: { ...eligible.latest_invoice, customer: 'another_customer' } },
+  ])('does not automatically refund ineligible cancellations %#', async override => {
+    stripeClient.subscriptions.retrieve.mockResolvedValue({ ...eligible, ...override });
+    await refreshCancellation(await session('listener'));
+    expect(stripeClient.refunds.create).not.toHaveBeenCalled();
+  });
+
+  it('honors a period-end cancellation at the 14-day boundary and ends access after refund', async () => {
+    const refund = { id: 're_full', status: 'pending', amount: 999, currency: 'usd' };
+    const scheduled = { ...eligible, status: 'active', cancel_at_period_end: true,
+      canceled_at: paidAt + 14 * 86400 };
+    stripeClient.subscriptions.retrieve.mockResolvedValue(scheduled);
+    stripeClient.invoicePayments.list.mockReturnValue([
+      { amount_paid: 999, payment: { type: 'payment_intent', payment_intent: 'pi_fixture' } },
+    ]);
+    stripeClient.refunds.list.mockReturnValueOnce([]).mockReturnValue([refund]);
+    stripeClient.refunds.create.mockResolvedValue(refund);
+    expect(await refreshCancellation(await session('listener'))).toMatchObject({ kind: 'refund', amount: 999 });
+    expect(stripeClient.subscriptions.cancel).toHaveBeenCalledWith('sub_fixture', { prorate: false, invoice_now: false });
+    expect((await orderFor('listener')).status).toBe('canceled');
   });
 
   it('rejects an unchanged subscription instead of displaying a false confirmation', async () => {

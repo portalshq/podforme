@@ -34,8 +34,10 @@ async function feed(req, res, s, path, episodeId, audio) {
   if (episodeId) {
     const episode = episodes.find(e => e.id === episodeId);
     if (!episode) return missing(res);
+    if (req.method === 'GET') await record(s, 'private_feed_audio_requested', { media_id: episode.id }, 'server');
     return audio(req, res, episode, s.id);
   }
+  if (req.method === 'GET') await record(s, 'private_feed_requested', {}, 'server');
   const show = JSON.parse((await currentPreview(s)).content);
   const items = episodes.map(ep => {
     const content = JSON.parse(ep.content);

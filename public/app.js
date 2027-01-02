@@ -1,3 +1,4 @@
+import { TOPIC_COVERS } from './topic-covers.js';
 import { formatMoney, planCards, planTerms, planPrices } from './pricing.js';
 import { GENERATION_STAGES, generationEstimate, etaLabel } from './generation-progress.js';
 import { launchSamples } from './launch-samples.js';
@@ -58,12 +59,12 @@ const routes = {
   confirmation: '/subscription/confirmation',
   login: '/login',
   privacy: '/privacy',
+  terms: '/terms',
   pricing: '/pricing',
 };
 const topicsCatalog = TOPICS;
 
 const limits = { topics: INITIAL_TOPIC_LIMIT, concepts: TASTE_SELECTION_LIMIT };
-const mediaMilestones = new Set();
 
 let state;
 let profile;
@@ -143,7 +144,13 @@ async function saveProfile(draft, step) {
 }
 
 function track(name, properties = {}) {
-  if (state?.consent) void api('/api/event', { name, ...properties }).catch(() => {});
+  if (!state?.consent) return;
+  void fetch('/api/event', {
+    method: 'POST',
+    keepalive: true,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name, ...properties }),
+  }).catch(() => {});
 }
 
 function eventStep(name) {
@@ -186,6 +193,8 @@ function header() {
 function footer() {
   return `<footer class="container footer body"><span>© 2026 PodForMe · A Portals product</span>
     <a class="link-button" href="/pricing">Plans &amp; gifts</a>
+    <a class="link-button" href="/terms">Terms and refunds</a>
+    <a class="link-button" href="mailto:andreas@podforme.com">Support</a>
     ${button('Privacy and data', 'privacy', 'link-button')}
   </footer>`;
 }
@@ -339,7 +348,7 @@ function choice(item, group) {
   const selected = Array.isArray(current) ? current.includes(value) : String(current) === value;
   return `<button type="button" class="choice" data-act="choose" data-group="${group}" data-value="${esc(value)}" aria-pressed="${selected}">
     <span class="choice-copy">
-      ${group === 'topics' && topicDraft ? icon(item.id) : ''}
+      ${group === 'topics' ? (item.cover ? artwork(item.cover, 'topic-image') : icon(item.id)) : ''}
       ${group === 'concepts' ? artwork(item.cover) : ''}
       <span>
         ${item.format ? `<span class="body concept-format">${esc(item.format)}</span>` : ''}
@@ -395,7 +404,7 @@ const goalTopics = {
   ahead: ['artificial-intelligence', 'geopolitics', 'markets', 'economics', 'climate', 'politics', 'science', 'future-of-work', 'energy', 'cybersecurity'],
   career: ['career', 'leadership', 'negotiation', 'management', 'sales', 'marketing', 'product-design', 'artificial-intelligence', 'future-of-work', 'entrepreneurship'],
   learn: ['learning-how-to-learn', 'writing', 'language', 'software-engineering', 'photography', 'data-science', 'creativity', 'food', 'negotiation', 'artificial-intelligence'],
-  habits: ['learning-how-to-learn', 'psychology', 'fitness', 'health', 'critical-thinking', 'writing', 'creativity', 'career', 'leadership', 'personal-finance'],
+  habits: ['health', 'fitness', 'psychology', 'learning-how-to-learn', 'critical-thinking', 'writing', 'creativity', 'career', 'leadership', 'personal-finance'],
   decide: ['critical-thinking', 'psychology', 'economics', 'personal-finance', 'negotiation', 'leadership', 'relationships', 'investing', 'philosophy', 'data-science'],
   commute: ['critical-thinking', 'negotiation', 'writing', 'public-speaking', 'leadership', 'economics', 'psychology', 'artificial-intelligence', 'product-design', 'history'],
 };
@@ -425,7 +434,7 @@ function outcome() {
   );
 }
 
-function topicPicker() {
+function topicPicker(suggestions = []) {
   const shortLabels = {
     'interactive-entertainment': 'Games and entertainment',
     relationships: 'Relationships',
@@ -433,33 +442,38 @@ function topicPicker() {
   const options = topicsCatalog.map((item) => ({
     ...item,
     label: shortLabels[item.id] || item.label,
-    desc: topicDraft ? item.description : undefined,
   }));
-  return `<div class="topic-bar">
+  const featured = suggestions.map(item => ({
+    ...options.find(option => option.id === item.id),
+    cover: TOPIC_COVERS[item.id],
+  }));
+  return `<div class="topic-picker" data-expanded="${!!topicDraft}">
+    ${suggestions.length ? `<div data-topic-featured>
+      ${choices(featured, 'topics', 'topic-grid topic-image-grid')}
+    </div>` : ''}
+    <div class="topic-bar">
       <label class="search-field topic-tools">
         <span class="search-icon" aria-hidden="true"></span>
-        <input class="body" type="search" id="topic-search" value="${esc(topicQuery)}" placeholder="Search 50+ topics" aria-label="Search 50+ topics">
+        <input class="body" type="search" id="topic-search" value="${esc(topicQuery)}" placeholder="Search 50+ topics" aria-label="Search 50+ topics" aria-expanded="${!!topicDraft}" aria-controls="topic-results">
       </label>
-
     </div>
-    ${topicDraft ? '' : `<details class="topic-browser"><summary class="body">Browse all ${topicsCatalog.length} topics</summary>`}
-    ${choices(options, 'topics', 'topic-grid')}
-    <p class="body no-results" role="status" hidden>Try a different search or clear the search to see all topics.</p>
-    ${topicDraft ? '' : '</details>'}`;
+    <div id="topic-results" data-topic-results ${topicDraft ? '' : 'hidden'}>
+      ${choices(options, 'topics', 'topic-pill-grid')}
+      <p class="body no-results" role="status" hidden>Try a different search or clear the search to see all topics.</p>
+    </div>
+  </div>`;
 }
 
 function topics() {
   const goal = GOALS.find(item => item.id === profile.goal) || GOALS[0];
   const recommended = goalTopics[goal.id] || goalTopics.learn;
-  const ids = [...new Set([...profile.topics, ...recommended])].slice(0, 12);
+  const visibleCount = matchMedia('(max-width: 599px)').matches ? 8 : 10;
+  const ids = [...new Set([...recommended.slice(0, 4), ...profile.topics, ...recommended])].slice(0, visibleCount);
   const suggestions = ids.map(id => topicsCatalog.find(item => item.id === id));
   topicQuery = '';
   frame(
-    `<section class="suggestions" aria-label="Suggested topics">
-      ${choices(suggestions, 'topics', 'topic-chips')}
-    </section>
-    <section class="browse-topics" aria-label="All topics">
-      ${topicPicker()}
+    `<section class="browse-topics" aria-label="All topics">
+      ${topicPicker(suggestions)}
     </section>`,
     nextButton(),
     `<h1 class="heading">${esc(goal.label)}</h1>
@@ -467,29 +481,32 @@ function topics() {
       <p class="body">Choose up to three coaching topics.
         <span class="topic-count" role="status">${profile.topics.length} of ${limits.topics} selected</span>
       </p>
-    ${nextButton("Continue", "button small")}
-      </div>`
+    </div>`
   );
   filterTopics();
 }
 
 function filterTopics() {
+  const picker = app.querySelector('.topic-editor .topic-picker') || app.querySelector('.topic-picker');
+  if (!picker) return;
   const query = topicQuery.trim().toLowerCase();
-  const grid = app.querySelector('.topic-editor .topic-grid') || app.querySelector('.topic-grid');
-  const browser = grid?.closest('.topic-browser');
-  if (browser && query) browser.open = true;
-  if (!grid) return;
-  grid.scrollTop = 0;
-  const rows = grid.querySelectorAll('.choice');
+  const results = picker.querySelector('[data-topic-results]');
+  const featured = picker.querySelector('[data-topic-featured]');
+  const expanded = !!topicDraft || picker.dataset.expanded === 'true' || !!query;
+  const featuredIds = new Set([...featured?.querySelectorAll('.choice') || []].map(button => button.dataset.value));
+  if (featured) featured.hidden = !!query;
+  results.hidden = !expanded;
+  picker.querySelector('#topic-search').setAttribute('aria-expanded', String(expanded));
   let matches = 0;
-  topicsCatalog.forEach((item, index) => {
-    const match = [item.label, item.description, item.category, item.id].some((text) =>
-      text.toLowerCase().includes(query),
-    );
-    rows[index].hidden = !match;
+  for (const button of results.querySelectorAll('.choice')) {
+    const item = topicsCatalog.find(item => item.id === button.dataset.value);
+    const match = query
+      ? [item.label, item.description, item.category, item.id].some(text => text.toLowerCase().includes(query))
+      : !featuredIds.has(item.id);
+    button.hidden = !match;
     if (match) matches++;
-  });
-  grid.parentElement.querySelector('.no-results').hidden = matches > 0;
+  }
+  results.querySelector('.no-results').hidden = matches > 0;
 }
 
 function taste() {
@@ -896,8 +913,8 @@ function checkout() {
           <svg viewBox="0 0 24 24" class="icon"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/><path d="M9.5 12.2l1.8 1.8 3.7-4"/></svg>
         </span>
         <div>
-          <h2 class="heading">14-day full refund. Cancel in one click.</h2>
-          <p class="body">Listen for two weeks. If your personal audio coach doesn’t earn a spot in your day, email us or click cancel in settings for a full refund.</p>
+          <h2 class="heading">14-day full refund. Cancel anytime.</h2>
+          <p class="body">Cancel within 14 days of your first payment for a full refund. Your access ends when we issue the refund. <a href="/terms">Refund policy</a></p>
         </div>
       </section>
 
@@ -1091,7 +1108,7 @@ const playback = new WeakMap();
 
 function playbackState(audio) {
   if (!playback.has(audio)) playback.set(audio, {
-    wall: performance.now(), position: audio.currentTime, seconds: 0, sent: 0, chain: Promise.resolve(),
+    wall: performance.now(), position: audio.currentTime, seconds: 0, listened: 0, chain: Promise.resolve(),
   });
   return playback.get(audio);
 }
@@ -1125,12 +1142,24 @@ function sendPlayback(audio, state, opening = false) {
   }).catch(() => { entry.seconds = Math.min(60, entry.seconds + seconds); });
 }
 
+function trackPlayback(audio, name) {
+  const media_id = audio.dataset.mediaId;
+  const preview_id = media_id === 'personal-preview' ? state.preview?.id : undefined;
+  const listened_ms = Math.round(playbackState(audio).listened * 1000);
+  track(name, { media_id, preview_id, listened_ms, step_id: screen });
+}
+
 app.addEventListener('playing', event => {
   const audio = event.target;
   if (!audio.matches('audio.tracked-audio')) return;
   const entry = playbackState(audio);
   entry.wall = performance.now();
   entry.position = audio.currentTime;
+  if (!entry.started && state.consent) {
+    entry.started = true;
+    trackPlayback(audio, 'media_started');
+    if (audio.dataset.mediaId === 'personal-preview') trackPlayback(audio, 'preview_played');
+  }
   sendPlayback(audio, state, true);
 }, true);
 
@@ -1141,8 +1170,19 @@ app.addEventListener('timeupdate', event => {
   const now = performance.now();
   const elapsed = Math.max(0, (now - entry.wall) / 1000);
   const delta = audio.currentTime - entry.position;
-  if (!audio.paused && !audio.seeking && delta > 0 && delta <= elapsed + 1)
-    entry.seconds += Math.min(delta, elapsed);
+  if (!audio.paused && !audio.seeking && delta > 0 && delta <= elapsed + 1) {
+    const played = Math.min(delta, elapsed);
+    entry.seconds += played;
+    if (state.consent) {
+      const previous = entry.listened;
+      entry.listened += played;
+      if (previous < 10 && entry.listened >= 10) {
+        trackPlayback(audio, 'media_engaged');
+        if (audio.dataset.mediaId === 'personal-preview') trackPlayback(audio, 'preview_listening_milestone');
+      }
+      if (Math.floor(entry.listened / 30) > Math.floor(previous / 30)) trackPlayback(audio, 'media_progress');
+    }
+  }
   entry.wall = now;
   entry.position = audio.currentTime;
   if (entry.seconds >= 10) sendPlayback(audio, state);
@@ -1158,7 +1198,9 @@ app.addEventListener('seeking', event => {
 
 for (const eventName of ['pause', 'ended']) app.addEventListener(eventName, event => {
   const audio = event.target;
-  if (audio.matches('audio.tracked-audio')) sendPlayback(audio, state);
+  if (!audio.matches('audio.tracked-audio')) return;
+  if (eventName === 'ended' && playbackState(audio).started) trackPlayback(audio, 'media_ended');
+  sendPlayback(audio, state);
 }, true);
 
 function refreshGiftCard() {
@@ -1327,12 +1369,30 @@ async function refreshLibrary() {
 /* Restore with the daily alert controls in privacy().
     <p class="body">If you opt in to text alerts, we save your number, preferred channel and consent for daily episode links. Reply STOP to opt out of messages.</p>
 */
+function terms() {
+  app.innerHTML = `${header()}<main class="privacy-panel">
+    <h1 class="heading">PodForMe terms of service</h1>
+    <p class="body">PodForMe is a personal audio coaching service from Portals. Your sessions are for personal use. Keep your private podcast link to yourself. Share clips using the sharing tools in your account.</p>
+    <p class="body">Access to your sessions ends when your subscription expires. Permission to listen to downloaded episodes ends at the same time. Please remove downloaded copies when your access ends.</p>
+    <h2 class="heading">Plans and renewals</h2>
+    <p class="body">You pay the price shown at checkout when you subscribe. Monthly plans renew each month and annual plans renew each year until you cancel. Your free preview does not start a subscription.</p>
+    <h2 class="heading">Cancellation and refunds</h2>
+    <p class="body">Sign in to <a href="/today">My coaching</a>, choose Cancel subscription and confirm in Stripe. You can also <a href="mailto:andreas@podforme.com?subject=PodForMe%20cancellation%20and%20refund">email us</a> from the address you used at checkout.</p>
+    <p class="body">Cancel within 14 days of your first subscription payment for a full refund to your original payment method. Your access ends when we issue the refund. It may take 5–10 business days to appear on your statement.</p>
+    <p class="body">After that window, cancellation stops your next renewal. You keep access until the end of the paid period. The guarantee covers the first subscription payment. Your rights under applicable law still apply.</p>
+    <h2 class="heading">Coaching gifts</h2>
+    <p class="body">A gift is a single payment. The recipient’s access begins at activation and ends after the purchased term. Gifts do not renew. For gift support or a refund request, email us with your receipt.</p>
+    <h2 class="heading">Support</h2>
+    <p class="body">Contact <a href="mailto:andreas@podforme.com">andreas@podforme.com</a> for help with your account, billing or a refund. See <a href="/privacy">Privacy and data</a> for how we handle your information.</p>
+  </main>${footer()}`;
+}
+
 function privacy() {
   app.innerHTML = `${header()}<main class="privacy-panel">
     <h1 class="heading">Privacy and data</h1>
     <p class="body">Subscriptions fund PodForMe. Your goals stay out of ad profiles.</p>
     <p class="body">Your choices and preview are saved in a private session on this browser. We use your email for your preview link, delivery, sign-in and account access. You can opt out of follow-ups at any time.</p>
-    <p class="body">Optional analytics are off by default. We keep operational records for preview generation and recovery. Optional analytics exclude your email, transcripts and source content.</p>
+    <p class="body">Optional analytics start when you open PodForMe. Uncheck the box below to opt out. We keep operational records for preview generation and recovery. Optional analytics exclude your email, transcripts and source content.</p>
     <label class="body consent"><input id="analytics-consent" type="checkbox" ${state.consent ? 'checked' : ''}><span>Allow optional product analytics to improve PodForMe.</span></label>
     <section class="section-divider">
       <h2 class="heading">Delete your data</h2>
@@ -1359,6 +1419,7 @@ const pages = {
   activation,
   confirmation,
   privacy,
+  terms,
   pricing,
 };
 
@@ -1404,11 +1465,17 @@ function navigate(next, replace = false) {
     }
   }
   eventStep('page_viewed');
+  if (next === 'confirmation') track('cancellation_confirmation_viewed');
+  if (next === firstStep || (next === 'topics' && adMode)) eventStep('funnel_viewed');
   if (funnel.includes(screen)) eventStep('funnel_step_viewed');
-  if (next === 'checkout') track('offer_viewed', { billing: checkoutBilling });
+  if (next === 'checkout') {
+    track('preview_viewed', { preview_id: state.preview.id });
+    track('offer_viewed', { billing: checkoutBilling });
+  }
 }
 
 function resume() {
+  if (location.pathname === '/terms') return 'terms';
   if (location.pathname === '/pricing') return 'pricing';
   if (location.pathname === '/privacy') return 'privacy';
   if (location.pathname === '/subscription/confirmation') return 'confirmation';
@@ -1752,6 +1819,7 @@ async function transition(action) {
       navigate('activation', true);
     }
   } catch (problem) {
+    if (action === 'next' && problem.status === 400) eventStep('funnel_validation_failed');
     handleError(problem);
   } finally {
     saving = false;
@@ -1769,7 +1837,7 @@ app.addEventListener('click', async (event) => {
   event.preventDefault();
   if (saving) return;
   const { act, value } = element.dataset;
-  if (['start', 'next', 'checkout', 'sample', 'retry', 'build-like-this'].includes(act)) {
+  if (['start', 'next', 'checkout', 'sample', 'retry', 'build-like-this', 'pay', 'edit-answers', 'transcript'].includes(act)) {
     track('cta_activated', { cta_id: act, step_id: screen });
   }
   if (act === 'choose') return choose(element);
@@ -1969,6 +2037,12 @@ app.addEventListener('click', async (event) => {
   await transition(act);
 });
 
+app.addEventListener('focusin', (event) => {
+  if (event.target.id !== 'topic-search') return;
+  event.target.closest('.topic-picker').dataset.expanded = 'true';
+  filterTopics();
+});
+
 app.addEventListener('input', (event) => {
   const { id, value } = event.target;
   if (id === 'followups') {
@@ -1976,6 +2050,7 @@ app.addEventListener('input', (event) => {
     saveDraft();
   } else if (id === 'topic-search') {
     topicQuery = value;
+    event.target.closest('.topic-picker').dataset.expanded = String(!!value || !!topicDraft);
     filterTopics();
   } else if (id === 'time') {
     profile.time = value;
@@ -2051,11 +2126,16 @@ app.addEventListener('change', async (event) => {
     }
   }
   if (field.id === 'analytics-consent') {
+    const previous = state.consent;
+    field.disabled = true;
+    if (!field.checked) state.consent = false;
     try {
       state.consent = (await api('/api/consent', { enabled: field.checked })).consent;
     } catch (problem) {
-      field.checked = state.consent;
+      state.consent = field.checked = previous;
       handleError(problem);
+    } finally {
+      field.disabled = false;
     }
   }
 });

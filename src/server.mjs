@@ -1,9 +1,11 @@
+import { clientEventNames } from './analytics-events.mjs';
+import { utmKeys, safeUtm, scheduleAnalytics } from './analytics.mjs';
 import { SESSION_COMPLETION_RATIO } from './listening-policy.mjs';
 import { smsEnabled, verifyPhone } from './recovery-sms.mjs';
 import { advocatePreferences, armAdvocacy, bindDevice, createShare, invitation, shareStats, newDevice, verifiedDevice } from './advocacy.mjs';
 import { handlePublicShare, handleWall, publishEpisode } from './public-share.mjs';
 import http from 'node:http';
-import { armReferrals, findShare } from './referral-events.mjs';
+import { findShare } from './referral-events.mjs';
 import { pathToFileURL } from 'node:url';
 import { armMail, captureDraft, enabled, engagementChanged, giftFor, inviteGift, listen, previewEmail, rateEpisode, scheduleRecoveryTexts } from './lifecycle.mjs';
 import { handleLink } from './listen-links.mjs';
@@ -75,9 +77,11 @@ async function getSession(res, url, cookies) {
   const id = cookies[cookieName];
   let s = id && /^[a-f0-9]{64}$/.test(id) ? await session(id) : null;
   const ref = safeCampaign(url.searchParams.get('ref'));
-  const source = safeCampaign(url.searchParams.get('utm_source'));
-  if (s && source && !s.started && !JSON.parse(s.attribution).source && !JSON.parse(s.attribution).pass) {
-    const attribution = { ...JSON.parse(s.attribution), source, campaign: safeCampaign(url.searchParams.get('utm_campaign')) };
+  const incoming = Object.fromEntries(utmKeys.map(key => [key, safeUtm(url.searchParams.get('utm_' + key))]));
+  const { source } = incoming;
+  if (s && Object.values(incoming).some(Boolean) && !s.started && !JSON.parse(s.attribution).source && !JSON.parse(s.attribution).pass) {
+    const attribution = { ...JSON.parse(s.attribution),
+      ...Object.fromEntries(Object.entries(incoming).filter(([, value]) => value)) };
     await db.prepare('UPDATE sessions SET attribution=? WHERE id=? AND started=0').run(JSON.stringify(attribution), s.id);
     s = await session(s.id);
   }
@@ -91,14 +95,12 @@ async function getSession(res, url, cookies) {
     const id = randomBytes(32).toString('hex'),
       created = now();
     const attribution = {
-      source,
-      medium: safeCampaign(url.searchParams.get('utm_medium')),
-      campaign: safeCampaign(url.searchParams.get('utm_campaign')),
+      ...incoming,
       ref: safeCampaign(url.searchParams.get('ref')),
     };
     const variant = 'A';
     await db.prepare(
-      'INSERT INTO sessions(id,created,updated,profile,step,variant,attribution) VALUES(?,?,?,?,?,?,?)',
+      'INSERT INTO sessions(id,created,updated,profile,step,variant,attribution,consent) VALUES(?,?,?,?,?,?,?,?)',
     ).run(
       id,
       created,
@@ -107,6 +109,7 @@ async function getSession(res, url, cookies) {
       'landing',
       variant,
       JSON.stringify(attribution),
+      Number(cookies.pf_analytics !== 'off'),
     );
     s = await db.prepare('SELECT * FROM sessions WHERE id=?').get(id);
     if (attribution.ref && await invitation(attribution.ref))
@@ -115,29 +118,8 @@ async function getSession(res, url, cookies) {
   }
   return s;
 }
-const browserEventNames = new Set([
-  'page_viewed',
-  'cta_activated',
-  'funnel_viewed',
-  'funnel_started',
-  'funnel_step_viewed',
-  'funnel_step_completed',
-  'funnel_step_back',
-  'funnel_validation_failed',
-  'funnel_resume',
-  'funnel_completed',
-  'proof_viewed',
-  'preview_viewed',
-  'preview_played',
-  'preview_listening_milestone',
-  'media_started',
-  'media_engaged',
-  'media_progress',
-  'media_ended',
-  'episode_completed',
-  'checkout_started',
-  'offer_viewed',
-]);
+const browserEventNames = new Set(clientEventNames);
+
 async function sessionView(s, account) {
   const [pv, order] = await Promise.all([currentPreview(s), orderFor(s.id)]);
   const active = await activeOrder(s.id, order);
@@ -504,10 +486,12 @@ export async function handleRequest(req, res) {
         res.appendHeader('Set-Cookie', cookie('pf_device', cookies.pf_device, 365 * 86400));
       }
       const cancellationRequest = ['/api/cancellation/confirmation', '/api/cancellation/feedback'].includes(path);
-      const returningRequest = ['/api/session', '/api/checkout', '/api/checkout/confirm', '/api/offer'].includes(path);
+      const returningRequest = ['/api/session', '/api/checkout', '/api/checkout/confirm', '/api/offer',
+        '/api/consent', '/api/event'].includes(path);
       const account = await authenticated(cookies[loginCookie], cancellationRequest, returningRequest);
       const s = account || await getSession(res, url, cookies);
       if (path === '/api/logout' && req.method === 'POST') {
+        await record(s, 'logout_completed', {}, 'server');
         await logout(cookies[loginCookie]);
         res.setHeader('Set-Cookie', [cookie(loginCookie, '', 0), cookie(cookieName, '', 0)]);
         return json(res, 200, { ok: true });
@@ -523,7 +507,14 @@ export async function handleRequest(req, res) {
         if (!allowRequest(req, 'verify', 20))
           return json(res, 429, { error: 'Please wait before trying again.' });
         const b = await body(req);
-        const login = await authenticate(b.email, b.code);
+        let login;
+        try {
+          login = await authenticate(b.email, b.code);
+        } catch (error) {
+          await record(s, 'auth_result', { outcome: 'failed' }, 'server');
+          throw error;
+        }
+        await record(login.account, 'auth_result', { outcome: 'succeeded' }, 'server');
         if (enabled) await bindDevice(login.account.id, verifiedDevice(cookies.pf_device));
         res.setHeader('Set-Cookie', [cookie(loginCookie, login.token), cookie(cookieName, '', 0)]);
         return json(res, 200, await sessionView(login.account, login.account));
@@ -576,19 +567,24 @@ export async function handleRequest(req, res) {
       }
       if (path === '/api/consent' && req.method === 'POST') {
         const b = await body(req);
-        await db.prepare('UPDATE sessions SET consent=? WHERE id=?').run(b.enabled === true ? 1 : 0, s.id);
-        await armReferrals();
-        return json(res, 200, { consent: b.enabled === true });
+        if (typeof b?.enabled !== 'boolean') throw Error('Choose whether to allow analytics.');
+        await db.prepare('UPDATE sessions SET consent=? WHERE id=?').run(Number(b.enabled), s.id);
+        res.appendHeader('Set-Cookie', cookie('pf_analytics', 'off', b.enabled ? 0 : 365 * 86400));
+        if (b.enabled) scheduleAnalytics(db, hash);
+        return json(res, 200, { consent: b.enabled });
       }
       if (path === '/api/event' && req.method === 'POST') {
         const b = await body(req);
         if (!browserEventNames.has(b.name)) throw Error('Unknown browser event');
         const p = {};
-        if (typeof b.step_id === 'string' && steps.includes(b.step_id)) {
+        const stepIndex = steps.indexOf(b.step_id);
+        if (stepIndex >= 0 || ['checkout', 'activation', 'confirmation', 'login', 'privacy', 'pricing', 'terms'].includes(b.step_id)) {
           p.step_id = b.step_id;
-          p.step_index = steps.indexOf(b.step_id);
+          if (stepIndex >= 0) p.step_index = stepIndex;
           p.elapsed_ms = Math.min(86400000, Math.max(0, Number(b.elapsed_ms) || 0));
         }
+        if (b.name === 'cta_activated' && typeof b.cta_id === 'string' && /^[a-z-]{1,40}$/.test(b.cta_id))
+          p.cta_id = b.cta_id;
         if (typeof b.media_id === 'string' && /^[a-z0-9_.:-]{1,80}$/.test(b.media_id))
           p.media_id = b.media_id;
         if (
@@ -710,24 +706,43 @@ export async function handleRequest(req, res) {
           return json(res, 429, { error: 'Please wait a minute before trying again.' });
         const { billing, revision } = await body(req);
         if (revision !== undefined && revision !== s.rev) throw await profileConflict(s);
-        return json(res, 200, await beginCheckout(s, billing, reactivation, giftConversion, req.headers.host));
+        try {
+          const checkout = await beginCheckout(s, billing, reactivation, giftConversion, req.headers.host);
+          await record(s, 'checkout_result', { outcome: 'succeeded', stage: 'created' }, 'server');
+          return json(res, 200, checkout);
+        } catch (error) {
+          await record(s, 'checkout_result', { outcome: 'failed', stage: 'created' }, 'server');
+          throw error;
+        }
       }
       if (path === '/api/checkout/confirm' && req.method === 'POST') {
         const { id } = await body(req);
-        await confirmCheckout(s, id);
+        try {
+          await confirmCheckout(s, id);
+          await record(s, 'checkout_result', { outcome: 'succeeded', stage: 'confirmed' }, 'server');
+        } catch (error) {
+          await record(s, 'checkout_result', { outcome: 'failed', stage: 'confirmed' }, 'server');
+          throw error;
+        }
         return json(res, 200, await sessionView(await session(s.id), account));
       }
       if (path === '/api/billing' && req.method === 'POST') {
         if (!account) return json(res, 401, { error: 'Sign in to manage your subscription.' });
-        return json(res, 200, await manageBilling(s));
+        const portal = await manageBilling(s);
+        await record(s, 'billing_portal_opened', {}, 'server');
+        return json(res, 200, portal);
       }
       if (path === '/api/billing/annual' && req.method === 'POST') {
         if (!account) return json(res, 401, { error: 'Sign in to change your plan.' });
-        return json(res, 200, await manageBilling(s, true));
+        const portal = await manageBilling(s, true);
+        await record(s, 'billing_portal_opened', {}, 'server');
+        return json(res, 200, portal);
       }
       if (path === '/api/billing/cancel' && req.method === 'POST') {
         if (!account) return json(res, 401, { error: 'Sign in to manage your subscription.' });
-        return json(res, 200, await manageBilling(s, false, true));
+        const portal = await manageBilling(s, false, true);
+        await record(s, 'billing_portal_opened', {}, 'server');
+        return json(res, 200, portal);
       }
       if (path === '/api/cancellation/confirmation' && req.method === 'POST') {
         if (!account) return json(res, 401, { error: 'Sign in to view your subscription confirmation.' });
@@ -754,6 +769,9 @@ export async function handleRequest(req, res) {
         } else if (Object.hasOwn(b, 'note')) {
           saved = await saveCancellationNote({ db, sessionId: s.id, note: b.note });
         } else throw Error('Choose a cancellation reason or add a note.');
+        await record(s, 'cancellation_feedback_submitted', {
+          outcome: saved.outcome, reason_code: saved.reason_code, has_note: !!saved.note,
+        }, 'server');
         console.info('[podforme:cancellation] feedback recorded', {
           session: hash(s.id).slice(0, 16),
           outcome: saved.outcome,
@@ -828,7 +846,10 @@ export async function handleRequest(req, res) {
             finished = episode.duration > 0 && (listening?.seconds || 0) >= episode.duration * SESSION_COMPLETION_RATIO;
             if (finished) {
               const added = await db.prepare('INSERT OR IGNORE INTO episode_completions VALUES(?)').run(episode.id);
-              if (added.changes) await db.prepare('INSERT INTO launch_listens VALUES(?,?)').run(episode.id, Date.now());
+              if (added.changes) {
+                await db.prepare('INSERT INTO launch_listens VALUES(?,?)').run(episode.id, Date.now());
+                await record(s, 'episode_completed', { media_id: episode.id }, 'server');
+              }
               await engagementChanged(s.id);
             }
           });
@@ -840,7 +861,7 @@ export async function handleRequest(req, res) {
           b.value === 'save' ? episode.feedback : episode.feedback === b.value ? null : b.value;
         if (b.value === 'save') {
           await db.prepare('UPDATE episodes SET saved=? WHERE id=?').run(Number(saved), episode.id);
-          await record(s, 'feedback_submitted', { value: b.value });
+          await record(s, 'feedback_submitted', { value: b.value }, 'server');
         } else await transaction(() => rateEpisode(s, episode, feedback));
         return json(res, 200, { feedback, saved, advocacy: { ...await shareStats(s.id), available: enabled && !!(await activeOrder(s.id))?.subscription } });
       }
@@ -909,6 +930,7 @@ export async function handleRequest(req, res) {
               '/checkout/return',
               '/subscription/confirmation',
               '/privacy',
+              '/terms',
               '/thanks',
               '/activation',
               '/results',
@@ -966,7 +988,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   }
   await schedule();
   await armMail();
-  await armReferrals();
+  scheduleAnalytics(db, hash);
   await armAdvocacy();
   if (enabled) console.log('Lifecycle email task started.');
   server.listen(port, host, () =>
